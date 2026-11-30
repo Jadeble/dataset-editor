@@ -195,6 +195,8 @@ bash packaging/build_release.sh
 | `packaging/` | PyInstaller 配置、`run.sh`、`install-desktop.sh`、`build_release.sh` |
 | `tests/` | 后端和平滑算法的测试 |
 
+## Claude小姐，伟大无需多言，我是一个代码都没敲啊
+
 ## 许可证
 
 本项目按 [MIT 许可证](LICENSE) 发布。
