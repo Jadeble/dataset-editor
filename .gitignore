@@ -1,0 +1,17 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+
+# 打包输出（发布压缩包请上传到 GitHub Releases，不要提交）
+build/
+dist/
+
+# 本地运行时生成的场景（含用户数据）
+场景/
+
+# 编辑器 / 系统 / 本地工具配置
+.claude/
+.idea/
+.vscode/
+.DS_Store
