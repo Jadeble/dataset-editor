@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>数据集修改器</title>
+<!--BOOT-->
+<style>
+html,body{margin:0;height:100%;background:#0d1013;color:#e6e6e6;font:13px/1.4 system-ui,"Noto Sans CJK SC",sans-serif;overflow:hidden}
+body{display:grid;grid-template-rows:auto 1fr auto}
+[hidden]{display:none!important}
+button,select,input,textarea{font:inherit;font-size:12px}
+button,select{background:#1b2229;color:#dfe6ee;border:1px solid #303a44;border-radius:5px;padding:3px 8px;cursor:pointer}
+button:hover:not(:disabled){border-color:#4a5866}
+button:disabled,select:disabled{opacity:.45;cursor:default}
+input[type=number],input[type=text],textarea{background:#12171c;color:#e6eef6;border:1px solid #303a44;border-radius:4px;padding:2px 4px}
+button.primary{background:#1f4a2a;border-color:#2f7a44;color:#d7ffe0;font-weight:600}
+button.primary:disabled{background:#1b2229;border-color:#303a44;color:#9aa6b2;font-weight:400}
+button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
+.small{font-size:11px;color:#9aa6b2}.none{color:#777}.grow{flex:1}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:5px;vertical-align:-1px;flex:none}
+.rt{font-weight:700;white-space:nowrap}
+.link{cursor:pointer;color:#9ecbff}.link:hover{text-decoration:underline}
+.err{color:#ff8f8f}.ok{color:#7fd88f}.warn{color:#ffb35c}
+
+/* 顶栏 */
+#bar{display:flex;align-items:center;gap:6px;padding:5px 10px;background:#151b21;border-bottom:1px solid #2a333c;flex-wrap:wrap;position:relative;z-index:20}
+#bar .sep{width:1px;height:20px;background:#2a333c;margin:0 3px}
+.menu{position:relative}
+.menu>.items{position:absolute;top:calc(100% + 4px);left:0;min-width:230px;background:#1b2229;border:1px solid #3a4652;border-radius:6px;padding:4px;display:none;flex-direction:column;box-shadow:0 6px 20px #0008;z-index:30}
+.menu.open>.items{display:flex}
+.menu .items button{border:0;background:none;text-align:left;padding:6px 10px;border-radius:4px}
+.menu .items button:hover:not(:disabled){background:#2b3540}
+.menu .items hr{border:0;border-top:1px solid #2a333c;margin:4px 0;width:100%}
+#btn-run{background:#1d3f5c;border-color:#2f6a9a;color:#d8ecff;font-weight:600}
+#scene-label{color:#cfe3ff;font-weight:600;cursor:pointer;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#scene-label.draft{color:#ffd36a}
+#grp{display:flex;align-items:center;gap:3px}
+#grp select{max-width:240px}
+#chips{display:flex;gap:4px;flex-wrap:wrap;min-width:0}
+.chip{display:inline-flex;align-items:center;padding:2px 8px;border-radius:12px;font-size:12px}
+.chip.editing{border-color:#ffd36a;color:#ffe9a6}
+.chip.idle{opacity:.55}
+#dirty{color:#ffd36a;font-size:12px}
+#dirty.clean{color:#7d8a96}
+#banner{width:100%;font-size:12px;color:#ffd9a0;background:#2a2010;border:1px solid #5a4520;border-radius:5px;padding:3px 8px}
+
+/* 主区 */
+#main{display:grid;grid-template-columns:1fr;min-height:0}
+#main.editing{grid-template-columns:1fr clamp(380px,30vw,500px)}
+#view{position:relative;overflow:hidden;min-width:0}
+#view canvas{display:block;position:absolute;inset:0}
+#empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:2}
+#empty div{background:rgba(18,22,26,.9);border:1px solid #2b333b;border-radius:10px;padding:16px 22px;font-size:14px;line-height:1.8;color:#cfd8e2;pointer-events:auto}
+.panel{position:absolute;z-index:5;background:rgba(18,22,26,.88);border:1px solid #2b333b;border-radius:8px;padding:8px 10px}
+#hud{left:10px;top:10px;max-width:min(470px,calc(58% - 24px))}
+#hud .r{margin-top:4px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+#legend{display:grid;grid-template-columns:repeat(4,max-content);align-items:center;gap:1px 12px;font-size:12px}
+#legend b{font-weight:400;color:#a9b4bf;font-size:11px}
+#legend .dsn{max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#b8c4cf}
+#markers{position:absolute;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+.robot-marker{position:absolute;transform:translate(-50%,-100%);border-left:3px solid;border-radius:3px;padding:0 4px;background:#111820ed;color:#fff;font-size:12px;line-height:18px;font-weight:650;white-space:nowrap}
+.robot-marker.dim{color:#a9b4bf;font-weight:500}
+.robot-marker.ed{background:#3a3010f0;color:#ffe9a6}
+.help{opacity:.6;font-size:11px;margin-top:6px}
+#warns .warn{font-size:12px;margin-top:3px}
+#cross{right:10px;top:10px;width:min(330px,40%);max-height:38%;overflow:auto;font-size:12px}
+#cross h3{margin:0 0 4px;font-size:12px;color:#ff8f8f}
+#cross.ok h3{color:#7fd88f}
+#thr{width:44px}
+#records{left:10px;bottom:10px;width:460px;max-height:42%;display:flex;flex-direction:column;font-size:12px;padding:6px 8px}
+#records .tabs{display:flex;gap:4px;margin-bottom:5px}
+#records .tabs button.on{background:#2b3540;border-color:#5b6b7a}
+#records .body{overflow:auto;min-height:0}
+.row{border-bottom:1px dashed #253039;padding:2px 0}
+.dep{color:#ff8f8f}.dl{color:#ffd36a}.cn{color:#7d8a96;font-size:11px}
+.seg{display:flex;gap:6px;align-items:baseline;border-bottom:1px dashed #253039;padding:3px 0}
+.seg button{padding:1px 6px;font-size:11px}
+.seg .jm{background:#2a2610;border-color:#5a5020;color:#ffe9a6}
+.seg .what{flex:1}
+.smt{color:#7fd88f}.nsm{color:#ff9a3c}
+
+/* 编辑页 */
+#editor{display:none;flex-direction:column;min-height:0;border-left:1px solid #2a333c;background:#11161b}
+#main.editing #editor{display:flex}
+#ed-head{padding:8px 10px;border-bottom:1px solid #2a333c;display:flex;flex-direction:column;gap:6px}
+#ed-head .r{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#ed-title{font-size:14px}
+#ed-alias{color:#cfe3ff}
+#ed-close{font-size:16px;line-height:1;padding:2px 9px}
+#ed-close.flash{animation:xflash .35s 3}
+@keyframes xflash{50%{background:#7a2f2f;border-color:#ff8f8f;color:#fff}}
+#ed-ds{flex:1;min-width:0;max-width:100%}
+#ed-frame{font-size:14px;color:#cfe3ff}
+#ed-status{color:#ffd36a}
+#ed-status.clean{color:#7d8a96}
+.smooth{background:#151d24;border:1px solid #26313b;border-radius:6px;padding:5px 7px}
+.smooth input{width:46px}
+#note{flex:1;min-width:120px}
+#save-msg{font-size:12px}
+#ed-info{padding:8px 10px;color:#ffd36a;font-size:12px;border-bottom:1px solid #2a333c}
+#ed-info:empty{display:none}
+#rows{flex:1;overflow:auto;padding:0 10px 10px}
+#rows.off .jr{opacity:.45;pointer-events:none}
+#rows h2{position:sticky;top:0;z-index:2;margin:0;padding:6px 2px;background:#11161b;font-size:13px;display:flex;align-items:center;gap:6px;border-bottom:1px solid #2a333c}
+#rows h2 button{padding:1px 6px;font-size:11px}
+.grp{margin:7px 0 2px;font-size:11px;color:#8fa0b0;border-bottom:1px solid #222b33}
+.jr{display:grid;grid-template-columns:96px minmax(40px,1fr) 66px 50px 22px;gap:4px;align-items:center;padding:1px 2px;border-left:3px solid transparent;border-radius:3px}
+.jr:hover{background:#18222b}
+.jr .jn{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jr input[type=range]{width:100%;margin:0;accent-color:#4aa3ff;height:14px}
+.jr input[type=number]{width:100%;box-sizing:border-box;padding:1px 3px;font-variant-numeric:tabular-nums;-moz-appearance:textfield;appearance:textfield;text-align:right}
+.jr input[type=number]::-webkit-inner-spin-button,.jr input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.jr .jd{font-size:11px;color:#6d7a86;text-align:right;font-variant-numeric:tabular-nums}
+.jr button{padding:0;width:22px;height:20px;font-size:13px;line-height:1}
+.jr.chg{background:rgba(255,205,60,.09)}
+.jr.chg .jd{color:#ffd36a}
+.jr.key{border-left-color:#ff9a3c}
+.jr.key.sm{border-left-color:#3fcf6a}
+.jr.lim input[type=number]{color:#ff7070;border-color:#803030}
+.jr.flash{animation:flash 1.2s}
+@keyframes flash{0%{background:#2d5a8a}100%{background:transparent}}
+
+/* 时间轴 */
+#tl{background:rgba(16,20,24,.97);border-top:1px solid #2a333c;padding:6px 12px 8px}
+#ticks{width:100%;height:28px;display:block;cursor:pointer}
+#tl .r{display:flex;align-items:center;gap:8px;margin-top:3px}
+#slider{flex:1;accent-color:#4aa3ff}
+#time{font-variant-numeric:tabular-nums;color:#cfe3ff;white-space:pre}
+#jumps{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;max-height:52px;overflow:auto}
+#jumps button{padding:1px 7px;font-size:11px;background:#2a1d1d;border-color:#5a3030;color:#ffc9c9}
+
+/* 遮罩 / 提示 / 对话框 */
+#loading{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;background:rgba(13,16,19,.85);font-size:15px;color:#cfe3ff;white-space:pre-line;text-align:center}
+#loading.hide{display:none}
+#toast{position:fixed;left:50%;top:44px;transform:translateX(-50%);z-index:200;background:#1f4a2a;border:1px solid #2f7a44;color:#d7ffe0;border-radius:6px;padding:6px 14px;display:none;max-width:70vw}
+#toast.bad{background:#4a1f1f;border-color:#7a2f2f;color:#ffd7d7}
+.modal-bg{position:fixed;inset:0;background:rgba(5,8,10,.62);display:flex;align-items:center;justify-content:center}
+.modal{background:#151b21;border:1px solid #3a4652;border-radius:10px;min-width:400px;max-width:min(720px,92vw);max-height:86vh;display:flex;flex-direction:column;box-shadow:0 10px 40px #000a}
+.modal.wide{width:min(860px,92vw);max-width:none}
+.modal h3{margin:0;padding:11px 16px;border-bottom:1px solid #2a333c;font-size:14px}
+.modal h4{margin:12px 0 6px;font-size:13px;color:#cfe3ff}
+.modal h4:first-child{margin-top:0}
+.modal .mb{padding:12px 16px;overflow:auto;line-height:1.6}
+.modal .mf{padding:10px 16px;border-top:1px solid #2a333c;display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.modal textarea{width:100%;box-sizing:border-box;min-height:120px;font-family:ui-monospace,monospace}
+.modal input[type=text]{width:100%;box-sizing:border-box}
+.modal .step{border:1px solid #26313b;border-radius:7px;padding:8px 10px;margin-bottom:10px}
+.modal .step>b{display:block;margin-bottom:4px;color:#cfe3ff}
+.modal .line{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:3px 0}
+.modal .path{font-family:ui-monospace,monospace;font-size:11px;color:#b8c4cf;word-break:break-all}
+.modal .files{max-height:230px;overflow:auto;margin-top:6px}
+.modal .file{display:flex;gap:8px;align-items:baseline;border-bottom:1px dashed #253039;padding:2px 0}
+.modal .file .nm{flex:1;word-break:break-all}
+.modal .file button{padding:0 6px}
+.modal .merr{color:#ff8f8f;margin-top:6px;white-space:pre-wrap}
+.modal table{border-collapse:collapse;width:100%}
+.modal td,.modal th{padding:4px 6px;border-bottom:1px solid #222b33;text-align:left;vertical-align:top}
+.modal th{color:#9aa6b2;font-weight:400;font-size:11px}
+.modal .rb{border:1px solid #26313b;border-radius:7px;padding:6px 8px;margin-bottom:8px}
+.modal .rb .head{display:flex;align-items:center;gap:8px}
+.modal .rb .ds{display:flex;gap:8px;align-items:baseline;padding:2px 0 2px 18px;border-top:1px dashed #222b33}
+.modal .rb .ds .nm{flex:1;word-break:break-all}
+.modal .scn{display:flex;gap:10px;align-items:center;border-bottom:1px solid #222b33;padding:6px 2px}
+.modal .scn .nm{flex:1}
+.modal .scn.cur{background:#17222c}
+@media (max-width:1400px){#records{width:min(380px,calc(100% - 20px))}.jr{grid-template-columns:84px minmax(30px,1fr) 60px 46px 22px}}
+</style></head><body>
+<div id="bar">
+  <div class="menu" id="m-scene"><button>场景 ▾</button><div class="items">
+    <button data-cmd="new">新建场景</button>
+    <button data-cmd="open">打开场景…</button>
+    <button data-cmd="import-scene">导入场景（从别处复制进来）…</button>
+    <hr><button data-cmd="rename">重命名场景…</button>
+    <button data-cmd="export">导出离线对比 HTML（当前动作组）…</button>
+    <hr><button data-cmd="quit">退出程序</button>
+  </div></div>
+  <div class="menu" id="m-import"><button>导入 ▾</button><div class="items">
+    <button data-cmd="add-robot">导入机器人（URDF + 数据集）…</button>
+    <button data-cmd="add-ds">给已有机器人添加数据集…</button>
+    <hr><button data-cmd="manage">管理机器人 / 数据集 / 模型…</button>
+  </div></div>
+  <button id="btn-run" title="创建场景文件夹，复制模型和数据，然后按数据集播放">▶ 运行</button>
+  <span class="sep"></span>
+  <span id="scene-label" title="点击重命名"></span>
+  <span class="sep"></span>
+  <span id="grp">动作组 <button id="grp-prev" title="上一个动作组 [">◀</button><select id="grp-select"></select><button id="grp-next" title="下一个动作组 ]">▶</button></span>
+  <span class="sep"></span>
+  <span id="chips" aria-label="机器人"></span>
+  <span class="grow"></span>
+  <span id="dirty" class="clean"></span>
+  <button id="btn-save" class="primary" disabled title="保存所有有编辑的数据集（Ctrl+S）">全部保存</button>
+  <div id="banner" hidden></div>
+</div>
+<div id="main">
+  <div id="view">
+    <div id="markers" aria-hidden="true"></div>
+    <div id="empty" hidden><div>空场景。<br>① 点「导入 ▾ → 导入机器人」，选 URDF 和这个机器人的数据集（CSV）<br>② 需要几个机器人就重复几次（依次命名 A、B、C…）<br>③ 点「▶ 运行」：建立场景文件夹并开始播放、编辑</div></div>
+    <div id="hud" class="panel">
+      <div id="legend" aria-label="机器人及图层颜色"></div>
+      <div class="r">
+        <label><input id="show-orig" type="checkbox" checked> 原始层 (1)</label>
+        <label><input id="show-mod" type="checkbox" checked> 修改层 (2)</label>
+        <label><input id="show-caps" type="checkbox"> 碰撞胶囊</label>
+        <label title="换帧时镜头跟着机器人整体平移；拖滑块编辑不会移动镜头"><input id="follow" type="checkbox"> 镜头跟随</label>
+      </div>
+      <div class="help">拖动旋转 / 滚轮缩放 / 右键平移 · 单击机器人 → 打开它的编辑页 · 空格播放 · ←→ 单帧（Shift ×10）· X / Shift+X 交叉帧 · M 修改帧 · Ctrl+Z / Ctrl+Y 撤销/重做 · Ctrl+S 保存 · [ ] 切换动作组 · 滑块上滚轮 0.1°（Shift 1°）</div>
+      <div id="warns"></div>
+    </div>
+    <div id="cross" class="panel">
+      <h3>本帧交叉（只检修改层）<span id="cross-count"></span></h3>
+      <div id="cross-list"><span class="none">—</span></div>
+      <div class="small" style="margin-top:5px">穿入深度阈值 <input id="thr" type="number" value="1" min="0" step="0.5"> cm · 全片 <b id="cross-total">0</b> 帧有交叉</div>
+    </div>
+    <div id="records" class="panel">
+      <div class="tabs"><button data-t="mod" class="on">修改帧</button><button data-t="pend">未保存编辑</button><button data-t="hist">保存记录</button></div>
+      <div class="body" id="rec-mod"></div>
+      <div class="body" id="rec-pend" hidden></div>
+      <div class="body" id="rec-hist" hidden></div>
+    </div>
+  </div>
+  <div id="editor" aria-label="机器人编辑页">
+    <div id="ed-head">
+      <div class="r"><i id="ed-sw" class="sw"></i><b id="ed-title"></b><span id="ed-alias" class="link" title="点击修改别名"></span><span id="ed-model" class="small"></span><span class="grow"></span><button id="ed-close" title="关闭编辑页。关闭后才能点选别的机器人">×</button></div>
+      <div class="r">数据集 <select id="ed-ds" title="✎ = 已保存过修改；● = 有未保存的编辑"></select><button id="ed-ds-add" title="给这个机器人导入更多数据集">＋ 导入</button><button id="ed-ds-del" class="danger" title="从场景中删除当前数据集（移到回收站）">删除</button></div>
+      <div class="r"><b id="ed-frame">第 0 帧</b><span id="ed-status" class="clean"></span></div>
+      <div class="r"><button id="btn-undo" title="Ctrl+Z">↶ 撤销</button><button id="btn-redo" title="Ctrl+Y">↷ 重做</button><button id="btn-discard" title="丢弃当前数据集所有未保存的编辑（可撤销）">放弃本数据集未保存</button></div>
+      <div class="r smooth" title="编辑默认只改当前帧；需要过渡时在这里设置窗口再点平滑">
+        平滑窗口 前 <input id="sm-pre" type="number" min="0" max="500" step="1" value="10"> 帧 · 后 <input id="sm-post" type="number" min="0" max="500" step="1" value="10"> 帧
+        <button id="sm-frame" title="用上面的窗口平滑当前帧的所有编辑">平滑本帧</button>
+        <button id="sm-unframe" title="当前帧的编辑恢复为只改本帧">取消本帧平滑</button>
+        <button id="sm-all" title="给当前数据集所有还没平滑的编辑套用上面的窗口">平滑全部未平滑</button>
+      </div>
+      <div class="r"><input id="note" type="text" placeholder="备注（可选，写进修改记录）"><button id="btn-save2" class="primary" disabled>全部保存（Ctrl+S）</button></div>
+      <div id="save-msg" role="status"></div>
+    </div>
+    <div id="ed-info"></div>
+    <div id="rows"></div>
+  </div>
+</div>
+<div id="tl">
+  <canvas id="ticks" title="上：黄色=与原始不同的帧；中：橙色=未保存（竖线=关键帧）；下：红色=修改层交叉帧。点击跳转"></canvas>
+  <div class="r">
+    <button id="btn-play">▶ 播放</button>
+    <button id="btn-prev10">⏮ -10</button><button id="btn-prev">◀ -1</button>
+    <button id="btn-next">+1 ▶</button><button id="btn-next10">+10 ⏭</button>
+    <input id="slider" type="range" min="0" max="1" step="1" value="0">
+    <span id="time">未运行</span>
+    <label><input id="loop" type="checkbox" checked> 循环</label>
+    <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+  </div>
+  <div id="jumps"></div>
+</div>
+<div id="loading">加载中…</div>
+<div id="toast" role="status"></div>
+<script src="/vendor/three.min.js"></script>
+<script src="/vendor/OrbitControls.js"></script>
+<script src="/vendor/STLLoader.js"></script>
+<script src="/static/core.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/panel.js"></script>
+<script src="/static/scene_ui.js"></script>
+</body></html>

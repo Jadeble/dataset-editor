@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>__TITLE__</title>
+<style>
+html,body{margin:0;height:100%;background:#0d1013;color:#e6e6e6;font:13px/1.4 system-ui,"Noto Sans CJK SC",sans-serif;overflow:hidden}
+body{display:grid;grid-template:"left stage right" minmax(0,1fr) "tl tl tl" auto / clamp(240px,23vw,340px) minmax(0,1fr) clamp(220px,21vw,320px);color-scheme:dark}
+[hidden]{display:none!important}
+#app{grid-area:stage;min-width:0;min-height:0;position:relative;overflow:hidden}canvas{display:block}
+#markers{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.mk{position:absolute;transform:translate(-50%,-100%);border-left:3px solid;border-radius:3px;padding:0 4px;background:#111820ed;color:#fff;font-size:12px;line-height:18px;font-weight:650;white-space:nowrap}
+.mk.dim{color:#a9b4bf;font-weight:500}
+.panel{background:#12161a;border:1px solid #2b333b;border-radius:8px;padding:8px 10px}
+#left,#right{min-width:0;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:10px 8px;max-height:100%;box-sizing:border-box}
+#left{grid-area:left}#right{grid-area:right}
+#title{font-weight:600;overflow-wrap:anywhere}#sub{color:#9aa6b2;font-size:11px;margin-top:2px}
+.legend{width:100%;border-collapse:collapse;margin:8px 0 4px;font-size:12px;text-align:left;font-variant-numeric:tabular-nums}
+.legend td,.legend th{padding:2px 4px;vertical-align:top}.legend thead{border-bottom:1px solid #303a44;font-size:11px;color:#bac6d2}
+.legend .ds{color:#a9b4bf;font-size:11px;overflow-wrap:anywhere}
+.sw{display:inline-block;width:14px;height:9px;border-radius:2px;margin-right:5px;vertical-align:1px}
+.role{font-weight:700;white-space:nowrap}.cn{color:#a6b4c0;font-size:11px}.dl{color:#ffd36a}.none{color:#a2afba}
+h3{margin:0 0 6px;font-size:12px}#diffs h3{color:#ffd36a}
+.row{border-bottom:1px dashed #233;padding:2px 0;font-size:12px}
+.warn{color:#ffb35c;margin-top:4px;font-size:12px}
+#load-error{grid-area:stage;z-index:1;align-self:center;justify-self:center;max-width:85%;color:#ffd39b}
+#camera-tools{position:absolute;bottom:8px;right:8px;display:flex;gap:6px}
+button,select{background:#1b2229;color:#dfe6ee;border:1px solid #303a44;border-radius:5px;padding:3px 8px;font:inherit;font-size:12px;cursor:pointer}
+label{font-size:12px;cursor:pointer}
+#tl{grid-area:tl;background:#101418;border-top:1px solid #2a333c;padding:8px 12px 10px;max-height:32vh;overflow:auto}
+#ticks{width:100%;height:16px;display:block;cursor:pointer}
+#tl .bar{display:flex;align-items:center;gap:8px;margin-top:3px;flex-wrap:wrap}
+#jumps{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#jumps button{background:#2a2610;border-color:#5a5020;color:#ffe9a6;padding:1px 7px;font-size:11px}
+#slider{flex:1;accent-color:#4aa3ff;min-width:160px}
+#time{font-variant-numeric:tabular-nums;color:#cfe3ff;white-space:pre}
+.help{opacity:.6;font-size:11px;margin-top:6px}
+@media (max-width:900px){
+  body{grid-template:"left right" minmax(0,30%) "stage stage" minmax(0,1fr) "tl tl" auto / minmax(0,1fr) minmax(0,1fr)}
+  #left .help{display:none}
+}
+</style></head><body>
+<div id="app" aria-label="机器人对比视图"><div id="markers" aria-hidden="true"></div>
+  <div id="camera-tools"><label><input id="follow" type="checkbox" checked> 全员取景跟随</label><button id="fit" title="把所有机器人放进画面">全员取景</button></div></div>
+<div id="load-error" class="panel" role="alert" hidden></div>
+<div id="left">
+  <div class="panel">
+    <div id="title"></div><div id="sub"></div>
+    <table class="legend" aria-label="机器人与图层配色"><thead><tr><th>机器人 / 数据集</th><th>原始 · 半透明</th><th>修改 · 实心</th></tr></thead><tbody id="legend"></tbody></table>
+    <div class="help">拖动旋转 / 滚轮缩放 / 右键平移 · 空格播放 · ←→ 单帧（Shift ×10）· M 下一修改帧 · 1 / 2 开关原始 / 修改层</div>
+  </div>
+  <div id="summary" class="panel"></div>
+</div>
+<div id="right">
+  <div id="diffs" class="panel"><h3>本帧修改项（修改 − 原始）</h3><div id="diff-list"></div></div>
+</div>
+<div id="tl">
+  <canvas id="ticks" title="黄色 = 有修改的帧；点击跳转"></canvas>
+  <div class="bar">
+    <button id="btn-play">▶ 播放</button>
+    <button id="btn-prev10">⏮ -10</button><button id="btn-prev">◀ -1</button>
+    <button id="btn-next">+1 ▶</button><button id="btn-next10">+10 ⏭</button>
+    <input id="slider" type="range" min="0" max="1" step="1" value="0">
+    <span id="time"></span>
+    <label><input id="loop" type="checkbox" checked> 循环</label>
+    <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+    <label><input id="show-orig" type="checkbox" checked> 原始层</label>
+    <label><input id="show-mod" type="checkbox" checked> 修改层</label>
+  </div>
+  <div id="jumps"></div>
+</div>
+<script>__THREE__</script>
+<script>__ORBIT__</script>
+<script>__STL__</script>
+<script>__DATA__</script>
+<script>__CORE__</script>
+<script>__APP__</script>
+</body></html>

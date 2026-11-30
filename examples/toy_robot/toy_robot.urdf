@@ -1,0 +1,167 @@
+<?xml version="1.0"?>
+<!-- 示例机器人：由 tools/make_example.py 生成，方块拼成，仅用于演示 -->
+<robot name="toy_robot">
+  <link name="pelvis">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/pelvis.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="torso_link">
+    <visual>
+      <origin xyz="0 0 0.2" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/torso.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="head_yaw_link">
+    <visual>
+      <origin xyz="0 0 0.1" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/head.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="head_camera"/>
+  <link name="left_upper_arm_link">
+    <visual>
+      <origin xyz="0 0 -0.14" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/upper_arm.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="left_forearm_link">
+    <visual>
+      <origin xyz="0 0 -0.13" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/forearm.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="right_upper_arm_link">
+    <visual>
+      <origin xyz="0 0 -0.14" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/upper_arm.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="right_forearm_link">
+    <visual>
+      <origin xyz="0 0 -0.13" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/forearm.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="left_thigh_link">
+    <visual>
+      <origin xyz="0 0 -0.2" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/thigh.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="left_shin_link">
+    <visual>
+      <origin xyz="0 0 -0.19" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/shin.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="left_foot_link">
+    <visual>
+      <origin xyz="0.04 0 -0.025" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/foot.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="right_thigh_link">
+    <visual>
+      <origin xyz="0 0 -0.2" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/thigh.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="right_shin_link">
+    <visual>
+      <origin xyz="0 0 -0.19" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/shin.stl"/></geometry>
+    </visual>
+  </link>
+  <link name="right_foot_link">
+    <visual>
+      <origin xyz="0.04 0 -0.025" rpy="0 0 0"/>
+      <geometry><mesh filename="meshes/foot.stl"/></geometry>
+    </visual>
+  </link>
+  <joint name="waist_yaw_joint" type="revolute">
+    <parent link="pelvis"/>
+    <child link="torso_link"/>
+    <origin xyz="0 0 0.08" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+    <limit lower="-1" upper="1" effort="10" velocity="5"/>
+  </joint>
+  <joint name="head_yaw_joint" type="continuous">
+    <parent link="torso_link"/>
+    <child link="head_yaw_link"/>
+    <origin xyz="0 0 0.4" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+  <joint name="head_camera_joint" type="fixed">
+    <parent link="head_yaw_link"/>
+    <child link="head_camera"/>
+    <origin xyz="0.08 0 0.1" rpy="0 0 0"/>
+  </joint>
+  <joint name="left_shoulder_pitch_joint" type="revolute">
+    <parent link="torso_link"/>
+    <child link="left_upper_arm_link"/>
+    <origin xyz="0 0.21 0.34" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-3" upper="1.2" effort="10" velocity="5"/>
+  </joint>
+  <joint name="left_elbow_joint" type="revolute">
+    <parent link="left_upper_arm_link"/>
+    <child link="left_forearm_link"/>
+    <origin xyz="0 0 -0.28" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.2" upper="0.1" effort="10" velocity="5"/>
+  </joint>
+  <joint name="right_shoulder_pitch_joint" type="revolute">
+    <parent link="torso_link"/>
+    <child link="right_upper_arm_link"/>
+    <origin xyz="0 -0.21 0.34" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-3" upper="1.2" effort="10" velocity="5"/>
+  </joint>
+  <joint name="right_elbow_joint" type="revolute">
+    <parent link="right_upper_arm_link"/>
+    <child link="right_forearm_link"/>
+    <origin xyz="0 0 -0.28" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2.2" upper="0.1" effort="10" velocity="5"/>
+  </joint>
+  <joint name="left_hip_pitch_joint" type="revolute">
+    <parent link="pelvis"/>
+    <child link="left_thigh_link"/>
+    <origin xyz="0 0.1 -0.06" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2" upper="0.6" effort="10" velocity="5"/>
+  </joint>
+  <joint name="left_knee_joint" type="revolute">
+    <parent link="left_thigh_link"/>
+    <child link="left_shin_link"/>
+    <origin xyz="0 0 -0.4" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0" upper="2.4" effort="10" velocity="5"/>
+  </joint>
+  <joint name="left_ankle_joint" type="fixed">
+    <parent link="left_shin_link"/>
+    <child link="left_foot_link"/>
+    <origin xyz="0 0 -0.38" rpy="0 0 0"/>
+  </joint>
+  <joint name="right_hip_pitch_joint" type="revolute">
+    <parent link="pelvis"/>
+    <child link="right_thigh_link"/>
+    <origin xyz="0 -0.1 -0.06" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-2" upper="0.6" effort="10" velocity="5"/>
+  </joint>
+  <joint name="right_knee_joint" type="revolute">
+    <parent link="right_thigh_link"/>
+    <child link="right_shin_link"/>
+    <origin xyz="0 0 -0.4" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="0" upper="2.4" effort="10" velocity="5"/>
+  </joint>
+  <joint name="right_ankle_joint" type="fixed">
+    <parent link="right_shin_link"/>
+    <child link="right_foot_link"/>
+    <origin xyz="0 0 -0.38" rpy="0 0 0"/>
+  </joint>
+</robot>
