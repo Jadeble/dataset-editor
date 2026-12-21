@@ -4,7 +4,7 @@ const assert = require('assert');
 const path = require('path');
 const EC = require(path.join(__dirname, '..', 'src', 'web', 'core.js'));
 
-const nc = 8, n = 400, col = 7;
+const nc = 9, n = 600, col = 7;
 function blank() {
   const a = new Float64Array(n*nc);
   for (let f = 0; f < n; f++) a[f*nc + 6] = 1; // 单位四元数
@@ -63,5 +63,22 @@ assert.strictEqual(ed.size, 0);
 // 8. 未平滑突变：孤立的 0/0 非零编辑算；落在别的关键帧窗口里（插值）或自己有窗口的不算
 ed = E([[50, col, 1, 0, 0], [100, col, 1, 0, 10], [105, col, 2, 0, 0], [200, col, 1, 3, 0], [300, col, 0, 0, 0]]);
 assert.deepStrictEqual(EC.abruptKeys(saved, nc, ed), [[50, col]]);
+
+// 9. 同一帧的两处关节、根位置各轴和根旋转分别设置窗口，互不覆盖。
+ed = E([[470, 7, 0.5, 10, 10], [470, 8, -0.3, 100, 10], [470, 0, 0.2, 100, 10],
+  [470, 1, -0.1, 0, 0], [470, 'rot', qz, 0, 5]]);
+w = EC.computeWork(saved, n, nc, ed);
+assert.deepStrictEqual(EC.abruptKeys(saved, nc, ed), [[470, 1]]);
+for (const [k, start, end] of [[7, 460, 480], [8, 370, 480], [0, 370, 480], [1, 470, 470], ['rot', 470, 475]]) {
+  for (let f = 0; f < n; f++) {
+    assert.strictEqual(EC.diffKeys(w, saved, f, nc).includes(k), start <= f && f <= end, `f${f} 项 ${k}`);
+  }
+}
+// 仅取消关节 B 的平滑，其他窗口和所有关键帧目标值保持不变。
+Object.assign(ed.get(470).get(8), { pre: 0, post: 0 });
+const cleared = EC.computeWork(saved, n, nc, ed);
+for (let f = 0; f < n; f++) {
+  assert.deepStrictEqual(EC.diffKeys(cleared, w, f, nc), f >= 370 && f <= 480 && f !== 470 ? [8] : []);
+}
 
 console.log('smoothing tests ok');

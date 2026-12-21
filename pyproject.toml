@@ -1,9 +1,9 @@
 [project]
 name = "dataset-editor"
-version = "1.0.0"
+version = "2.2.0"
 description = "数据集修改器：导入 URDF 机器人和 CSV 动作数据，逐帧查看、修改、平滑并导出对比页的桌面程序（Ubuntu 22.04）"
 readme = "README.md"
-license = "MIT"
+license = "LicenseRef-MITNC-1.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [

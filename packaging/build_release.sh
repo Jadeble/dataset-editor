@@ -38,6 +38,9 @@ uv sync --group build
 uv run python -m unittest discover -s tests
 if command -v node >/dev/null; then
   node tests/test_scene_smoothing.js
+  node tests/test_motion_tools.js
+  node tests/test_import_plan.js
+  node tests/test_guide.js
 else
   echo "（没有 node，跳过前端测试）"
 fi
@@ -71,7 +74,8 @@ else
 fi
 chmod 755 "$APP/$NAME" "$APP/_internal/PySide6/Qt/libexec/QtWebEngineProcess"
 
-echo "== 自测（离屏打开一次并截图） =="
+echo "== 自测（用示例数据编辑和保存，再离屏启动发行版） =="
+QT_QPA_PLATFORM=offscreen uv run python tests/studio_smoke.py "$APP/_internal"
 QT_QPA_PLATFORM=offscreen "$APP/run.sh" --scenes-dir "$WORK/selftest/场景" --self-test "$WORK/selftest/shot.png"
 [ ! -e "$APP/场景" ] || { echo "自测在发行文件夹里留下了 场景/" >&2; exit 1; }
 

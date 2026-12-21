@@ -98,7 +98,7 @@ def build(scene, group, items, vendor_dir, web_dir):
         per, summ = diff_rows(orig, mod, nc) if mod else ({}, [])
         if mod and len(mod) != len(orig):
             warns.append(f"修改版 {len(mod)} 帧 ≠ 原始 {len(orig)} 帧，只比较重叠的帧")
-        robots.append(dict(id=r["id"], alias=r["alias"], model=mid, idx=robot_index(r["id"]), dataset=d["name"],
+        robots.append(dict(id=r["id"], alias=sc.dataset_alias(r, d), model=mid, idx=robot_index(r["id"]), dataset=d["name"],
                            n=len(orig), n_mod=len(mod) if mod else len(orig), orig=pack(orig),
                            mod=pack(mod) if mod else None, frames=sorted(per),
                            diffs={str(f): v for f, v in per.items()}, summary=summ, warns=warns))

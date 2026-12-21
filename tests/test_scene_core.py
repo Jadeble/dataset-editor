@@ -13,6 +13,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,6 +21,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 import make_example  # noqa: E402
 import scene_core as sc  # noqa: E402
+import references  # noqa: E402
 import scene_export  # noqa: E402
 import urdf_model as um  # noqa: E402
 
@@ -74,7 +76,10 @@ class Repo(unittest.TestCase):
     def test_frontend_files(self):
         for n in ("three.min.js", "OrbitControls.js", "STLLoader.js"):
             self.assertTrue((ROOT / "src" / "vendor" / n).is_file(), n)
-        for n in ("index.html", "app.js", "core.js", "panel.js", "scene_ui.js", "export_viewer.js", "export.template.html", "icon.svg"):
+        for n in ("index.html", "app.js", "core.js", "panel.js", "scene_ui.js", "export_viewer.js", "export.template.html", "icon.svg",
+                  "edit_stack.js", "rig.js", "motion.js", "ground.js", "support.js", "contact.js", "avoid.js", "quality.js",
+                  "studio.js", "studio.css", "toolbox.js", "timeline.js", "handles.js", "curve.js",
+                  "guide_data.js", "guide.js", "guide.css", "hints.js"):
             self.assertTrue((ROOT / "src" / "web" / n).is_file(), n)
 
 
@@ -235,6 +240,17 @@ class Saving(Base):
         rows[frame][col] += delta
         return rows, d
 
+    def test_preserve_unapplied_draft(self):
+        s = self.new_scene()
+        self.assertIsNone(s.archive_draft())
+        s.write_draft({"items": [{"robot": "A", "dataset": W1, "stage": {"ops": ["动作"]}}]})
+        current = s.read_draft()
+        backup = s.archive_draft()
+        self.assertEqual(s.archive_draft(), backup)
+        s.write_draft(None)
+        self.assertIsNone(s.read_draft())
+        self.assertEqual(json.loads((s.folder / backup).read_text(encoding="utf-8")), current)
+
     def test_save_only_mod(self):
         s = self.new_scene()
         before = {p: p.read_bytes() for p in (s.folder / "原始").rglob("*.csv")}
@@ -260,6 +276,71 @@ class Saving(Base):
             s.save([dict(robot="A", dataset=W1, rows=rows2, mtime=None)])
         written, _ = s.save([dict(robot="A", dataset=W1, rows=rows2, mtime=again["mtime"])])
         self.assertTrue((s.folder / written[f"A/{W1}"]["backup"]).exists())
+
+    def test_rollback_on_second_csv_or_log_error(self):
+        s = self.new_scene()
+        def item(rid, did, delta):
+            rows, d = self.rows(s, rid, did, delta=delta)
+            return dict(robot=rid, dataset=did, rows=rows, mtime=d["mtime"])
+        s.save([item("A", W1, 0.1)])
+        s.write_draft({"items": [{"robot": "A", "dataset": W1, "edits": []}]})
+        before = {p: p.read_bytes() for p in s.folder.rglob("*") if p.is_file()}
+        batch = [item("A", W1, 0.2), item("B", W2, 0.2)]
+        real_replace = os.replace
+        for failed in [s.folder / f"修改/B/{W2}", s.folder / sc.LOG_MD, s.folder / sc.SCENE_FILE]:
+            def replace(src, dest):
+                if dest == failed:
+                    raise OSError("模拟写入失败")
+                return real_replace(src, dest)
+            with self.subTest(failed), patch.object(os, "replace", side_effect=replace):
+                with self.assertRaisesRegex(OSError, "模拟写入失败"):
+                    s.save(batch, draft=None)
+                self.assertEqual({p: p.read_bytes() for p in s.folder.rglob("*") if p.is_file()}, before)
+        op = dict(label="两人对位", at=5, a=1, b=10, count=10)
+        s.save(batch, log=dict(items=[dict(robot="A", dataset=W1, operations=[op])]), draft=None)
+        self.assertIsNone(s.read_draft())
+        self.assertIn("两人对位", s.path(sc.LOG_MD).read_text())
+        self.assertEqual(s.load_dataset("A", W1)["log"][-1]["items"][0]["operations"], [op])
+
+    def test_read_only_reference_and_backups(self):
+        s = self.new_scene()
+        for delta in [0.25, 0.5]:
+            rows, d = self.rows(s, "A", W1, delta)
+            s.save([dict(robot="A", dataset=W1, rows=rows, mtime=d["mtime"])])
+        other = self.new_scene()
+        before = {p: p.stat().st_mtime_ns for p in self.scenes.rglob("*") if p.is_file()}
+        items = references.catalog(other, "A")["items"]
+        ref = next(i for i in items if i["scene"] == s.folder.name and i["rid"] == "A")
+        self.assertFalse(ref["current"])
+        self.assertEqual(len(ref["versions"]), 3)
+        data = [references.load(other, "A", v["id"]) for v in ref["versions"]]
+        self.assertEqual(data[0]["names"], s.models[s.robot("A")["model"]]["joint_names"])
+        values = [r["values"][5*NC+10] for r in data]
+        self.assertAlmostEqual(values[0]-values[1], 0.5, places=6)
+        self.assertAlmostEqual(values[2]-values[1], 0.25, places=6)
+        self.assertEqual({p: p.stat().st_mtime_ns for p in self.scenes.rglob("*") if p.is_file()}, before)
+        with self.assertRaises(sc.SceneError):
+            references.load(other, "A", "../" + W1)
+        src = s.path(f"修改/A/{W1}")
+        src.unlink()
+        src.symlink_to(self.src / W1)
+        with self.assertRaises(sc.SceneError):
+            references.load(other, "A", ref["versions"][0]["id"])
+
+    def test_duplicate_save_and_late_conflict(self):
+        s = self.new_scene()
+        rows, _ = self.rows(s, "A", W1)
+        item = dict(robot="A", dataset=W1, rows=rows, mtime=None)
+        with self.assertRaisesRegex(sc.SceneError, "重复"):
+            s.save([item, item])
+        real_backup = s._backup
+        def race(rid, target):
+            target.write_text("外部写入", encoding="utf-8")
+            return real_backup(rid, target)
+        with patch.object(s, "_backup", side_effect=race):
+            with self.assertRaises(sc.Conflict):
+                s.save([item])
+        self.assertEqual(s.path(f"修改/A/{W1}").read_text(), "外部写入")
 
     def test_validation_before_write(self):
         s = self.new_scene()

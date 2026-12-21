@@ -28,7 +28,7 @@ import scene_server  # noqa: E402
 
 APP_NAME = "数据集修改器"
 APP_ID = "dataset-editor"        # 桌面文件名 / WM_CLASS 用的英文名
-VERSION = "1.0.0"                # 与 pyproject.toml 的 version 保持一致（测试会检查）
+VERSION = "2.2.0"                # 与 pyproject.toml 的 version 保持一致（测试会检查）
 FROZEN = getattr(sys, "frozen", False)
 XCB_HINT = "缺少系统库 libxcb-cursor0，无法打开程序窗口。\n在终端运行下面的命令安装后，再重新打开程序：\n\n    sudo apt install libxcb-cursor0"
 IDLE_EXIT = 300  # 浏览器后备模式：页面 5 分钟没有任何请求（标签页已关）就退出
@@ -94,9 +94,9 @@ def zenity_dialog(kind, title, start):
     """浏览器后备模式的文件对话框（系统自带的 zenity）。"""
     cmd = [shutil.which("zenity") or "zenity", "--file-selection", f"--title={title or '选择'}"]
     if kind == "urdf":
-        cmd += ["--file-filter=URDF | *.urdf *.xml", "--file-filter=所有文件 | *"]
+        cmd += ["--file-filter=URDF | *.urdf *.URDF *.xml *.XML", "--file-filter=所有文件 | *"]
     elif kind == "csv":
-        cmd += ["--multiple", "--separator=\n", "--file-filter=CSV | *.csv", "--file-filter=所有文件 | *"]
+        cmd += ["--multiple", "--separator=\n", "--file-filter=CSV | *.csv *.CSV", "--file-filter=所有文件 | *"]
     else:
         cmd += ["--directory"]
     if start:
@@ -136,7 +136,7 @@ def run_qt(args):
     from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal, Slot
     from PySide6.QtGui import QIcon
     from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
-    from PySide6.QtWebEngineWidgets import QWebEngineView
+    from desktop_drop import ImportView
     from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
 
     QApplication.setAttribute(Qt.AA_ShareOpenGLContexts)
@@ -161,10 +161,10 @@ def run_qt(args):
             kind, title, start, fut = job
             try:
                 if kind == "urdf":
-                    p, _ = QFileDialog.getOpenFileName(win, title or "选择机器人 URDF", start, "URDF (*.urdf *.xml);;所有文件 (*)")
+                    p, _ = QFileDialog.getOpenFileName(win, title or "选择机器人 URDF", start, "URDF (*.urdf *.URDF *.xml *.XML);;所有文件 (*)")
                     res = [p] if p else []
                 elif kind == "csv":
-                    res, _ = QFileDialog.getOpenFileNames(win, title or "选择数据集 CSV（可多选）", start, "CSV (*.csv);;所有文件 (*)")
+                    res, _ = QFileDialog.getOpenFileNames(win, title or "选择数据集 CSV（可多选）", start, "CSV (*.csv *.CSV);;所有文件 (*)")
                 else:
                     p = QFileDialog.getExistingDirectory(win, title or "选择文件夹", start)
                     res = [p] if p else []
@@ -197,7 +197,7 @@ def run_qt(args):
         def __init__(self):
             super().__init__()
             self.allow_close = False
-            self.view = QWebEngineView(self)
+            self.view = ImportView(self)
             self.view.setPage(Page(self.view))
             st = self.view.settings()
             st.setAttribute(QWebEngineSettings.WebGLEnabled, True)

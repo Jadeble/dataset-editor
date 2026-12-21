@@ -16,6 +16,9 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import batch_import
+import import_sources
+import references
 import scene_core as sc
 import scene_export
 import urdf_model as um
@@ -55,13 +58,15 @@ class NoDialog(Exception):
 class Service:
     """把 HTTP 请求转成场景操作。所有场景操作串行执行（self.lock）。"""
 
-    def __init__(self, scenes_dir, web_dir, vendor_dir, mode="browser", dialog=None, on_quit=None, version=""):
+    def __init__(self, scenes_dir, web_dir, vendor_dir, mode="browser", dialog=None, on_quit=None, version="",
+                 config_dir=None):
         self.scenes_dir = Path(scenes_dir)
         self.web_dir, self.vendor_dir = Path(web_dir), Path(vendor_dir)
         self.mode, self.dialog, self.on_quit, self.version = mode, dialog, on_quit, version
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.RLock()
         self.scene = sc.Scene(self.scenes_dir)
+        self.history = import_sources.History(self.scenes_dir, config_dir)
         self.port = None
         self.last_seen = time.monotonic()
 
@@ -86,6 +91,12 @@ class Service:
             return self.state()
         if path == "/api/scenes":
             return dict(scenes=sc.list_scenes(self.scenes_dir), scenes_dir=str(self.scenes_dir))
+        if path == "/api/import/sources":
+            return self.history.catalog()
+        if path == "/api/references":
+            return references.catalog(self.scene, one("robot"))
+        if path == "/api/reference":
+            return references.load(self.scene, one("robot"), one("version"))
         if path == "/api/dataset":
             return self.scene.load_dataset(one("robot"), one("id"))
         if path == "/api/draft":
@@ -117,7 +128,25 @@ class Service:
             return dict(ok=True)
         elif path == "/api/model/inspect":
             model, same = s.find_model(b["urdf"])
+            self.history.remember("urdf", [model["urdf"]])
             return dict(summary=um.summary(model), same=same, urdf=model["urdf"])
+        elif path == "/api/import/scan":
+            result = import_sources.scan(b.get("paths"), b.get("recursive", True))
+            # 一次预览可能已累积多次选择，记住最近添加的目录。
+            added = b.get("added", result["roots"])
+            added_paths = set()
+            for path in added:
+                try:
+                    added_paths.add(str(import_sources.local_path(path)))
+                except (OSError, ValueError, RuntimeError):
+                    continue
+            self.history.remember("data", [p for p in result["roots"] if p in added_paths and
+                                           (p in result["dirs"] or p.lower().endswith(".csv"))])
+            return result
+        elif path == "/api/import/apply":
+            result = batch_import.commit(s, b)
+            self.history.remember("urdf", result.pop("used_urdfs"))
+            return self.state() | result
         elif path == "/api/csv/inspect":
             nc = s.models[b["model"]]["nc"] if b.get("model") in s.models else b.get("nc")
             return dict(files=sc.inspect_csvs(sc.expand_csv_paths(b.get("paths")), nc))
@@ -139,9 +168,10 @@ class Service:
         elif path == "/api/run":
             s.run()
         elif path == "/api/save":
-            written, entry = s.save(b.get("items"), force=bool(b.get("force")), log=b.get("log"))
-            s.write_draft(b.get("draft"))
+            written, entry = s.save(b.get("items"), force=bool(b.get("force")), log=b.get("log"), draft=b.get("draft"))
             return dict(written=written, entry=entry, scene=s.public())
+        elif path == "/api/draft/archive":
+            return dict(backup=s.archive_draft())
         elif path == "/api/draft":
             s.write_draft(b.get("draft"))
             return dict(ok=True)
@@ -172,8 +202,10 @@ class Service:
         kind = b.get("kind")
         if kind not in ("urdf", "csv", "scene_dir", "dir"):
             raise sc.SceneError("未知对话框类型")
-        start = b.get("start") or str(self.scenes_dir if kind == "scene_dir" else Path.home())
-        return dict(paths=self.dialog(kind, b.get("title") or "", start) or [])
+        start = b.get("start") or self.history.start(kind)
+        paths = self.dialog(kind, b.get("title") or "", start) or []
+        self.history.remember(kind, paths)
+        return dict(paths=paths)
 
     def index_html(self):
         html = (self.web_dir / "index.html").read_text(encoding="utf-8")

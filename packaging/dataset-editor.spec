@@ -13,7 +13,8 @@ SRC = HERE.parent / "src"
 NAME = "数据集修改器"
 
 datas = [(str(p), "web") for p in sorted((SRC / "web").iterdir())
-         if p.is_file() and p.suffix in {".html", ".js", ".svg", ".png"}]
+         if p.is_file() and p.suffix in {".html", ".js", ".svg", ".png", ".css"}]
+datas += [(str(p), "web/guide") for p in sorted((SRC / "web" / "guide").glob("*.png"))]
 datas += [(str(SRC / "vendor" / n), "vendor") for n in ("three.min.js", "OrbitControls.js", "STLLoader.js")]
 
 # 用不到的 Python / Qt 模块（PyInstaller 只分析 import 到的模块，这里再显式排除一遍，防止被间接带进来）

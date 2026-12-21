@@ -190,7 +190,9 @@
     const L = Math.max(...ext), W = ext.slice().sort((x, y) => x - y)[1];
     const nseg = Math.max(1, Math.min(3, Math.round(L/(2.2*Math.max(W, 1e-6)))));
     const t = V.map(v => (v[0]-c[0])*e[0] + (v[1]-c[1])*e[1] + (v[2]-c[2])*e[2]);
-    const lo = Math.min(...t), hi = Math.max(...t), caps = [];
+    const caps = [];
+    let lo=Infinity, hi=-Infinity;
+    for (const v of t) { lo=Math.min(lo,v); hi=Math.max(hi,v); }
     for (let s = 0; s < nseg; s++) {
       const a = lo + (hi - lo)*s/nseg, b = lo + (hi - lo)*(s + 1)/nseg;
       const idx = []; t.forEach((x, i) => { if (x >= a && x <= b) idx.push(i); });
@@ -229,13 +231,17 @@
     for (let i = 0; i < bodies.length; i++) for (let j = i + 1; j < bodies.length; j++) if (hop(bodies[i].li, bodies[j].li) > 3) selfPairs.push([i, j]);
     return { bodies, selfPairs };
   }
-  function segDist(p1, q1, p2, q2) {
+  function segDist(p1, q1, p2, q2, detail = null) {
     const d1 = [q1[0]-p1[0], q1[1]-p1[1], q1[2]-p1[2]], d2 = [q2[0]-p2[0], q2[1]-p2[1], q2[2]-p2[2]], r = [p1[0]-p2[0], p1[1]-p2[1], p1[2]-p2[2]];
     const dot = (u, v) => u[0]*v[0] + u[1]*v[1] + u[2]*v[2];
     const a = dot(d1, d1), e = dot(d2, d2), f = dot(d2, r), c = dot(d1, r), b = dot(d1, d2), den = a*e - b*b;
     const cl = x => Math.max(0, Math.min(1, x));
     let s = e <= 1e-12 ? cl(-c/Math.max(a, 1e-12)) : den > 1e-12 ? cl((b*f - c*e)/den) : 0, t = (b*s + f)/Math.max(e, 1e-12);
     if (t < 0) { t = 0; s = cl(-c/Math.max(a, 1e-12)); } else if (t > 1) { t = 1; s = cl((b - c)/Math.max(a, 1e-12)); }
+    if (detail) {
+      detail.a = p1.map((v,k) => v + d1[k]*s);
+      detail.b = p2.map((v,k) => v + d2[k]*t);
+    }
     return Math.hypot(p1[0] + d1[0]*s - p2[0] - d2[0]*t, p1[1] + d1[1]*s - p2[1] - d2[1]*t, p1[2] + d1[2]*s - p2[2] - d2[2]*t);
   }
   // 世界系胶囊：P,Q 为 fk 输出

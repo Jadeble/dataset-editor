@@ -8,26 +8,32 @@ const SceneUI = (() => {
 
   // ---------------------------------------------------------------- 对话框（统一的页内模态框，Qt 与浏览器表现一致）
   // buttons: [{label, value, primary, danger, id, before(ctx)}]；before 返回 false = 不关闭，抛错 = 显示错误，其它 = 关闭并以返回值（或 value）结束
-  function modal({ title, body = '', buttons = [{ label: '确定', value: true, primary: true }], wide = false, onOpen, cancelValue = null }) {
+  function modal({ title, hint, body = '', buttons = [{ label: '确定', value: true, primary: true }], wide = false, onOpen, cancelValue = null }) {
     return new Promise(resolve => {
       const bg = document.createElement('div'); bg.className = 'modal-bg'; bg.style.zIndex = String(100 + stack.length*2);
       bg.innerHTML = `<div class="modal${wide ? ' wide' : ''}" role="dialog" aria-modal="true"><h3></h3><div class="mb"><div class="mbody"></div><div class="merr" hidden></div></div><div class="mf"></div></div>`;
       const m = bg.firstElementChild, mbody = m.querySelector('.mbody'), err = m.querySelector('.merr'), mf = m.querySelector('.mf');
       m.querySelector('h3').textContent = title;
       if (typeof body === 'string') mbody.innerHTML = body; else if (body) mbody.appendChild(body);
-      const entry = {};
-      const done = v => { const i = stack.indexOf(entry); if (i < 0) return; stack.splice(i, 1); bg.remove(); resolve(v); };
+      const entry = { help: hint && Hints.add(m.querySelector('h3'), hint) };
+      const done = v => {
+        const i = stack.indexOf(entry);
+        if (i < 0) return;
+        Hints.hide();
+        stack.splice(i, 1); bg.remove(); resolve(v);
+      };
       const ctx = { el: m, body: mbody, close: done, error: msg => { err.textContent = msg || ''; err.hidden = !msg; }, buttons: {} };
-      entry.cancel = () => done(cancelValue);
+      entry.cancel = () => { if (!entry.submitting) done(cancelValue); };
       for (const b of buttons) {
         const btn = document.createElement('button'); btn.textContent = b.label;
         if (b.primary) btn.className = 'primary'; if (b.danger) btn.className = 'danger'; if (b.id) btn.id = b.id;
         btn.onclick = async () => {
           if (!b.before) return done(b.value);
+          entry.submitting = true;
           ctx.error(''); const all = [...mf.querySelectorAll('button')], was = all.map(x => x.disabled); all.forEach(x => x.disabled = true);
           try { const r = await b.before(ctx); if (r === false) return; done(r === undefined ? b.value : r); }
           catch (e) { ctx.error(e.message || String(e)); }
-          finally { all.forEach((x, i) => x.disabled = was[i]); }
+          finally { entry.submitting = false; all.forEach((x, i) => x.disabled = was[i]); }
         };
         mf.appendChild(btn); ctx.buttons[b.id || b.label] = btn;
       }
@@ -78,7 +84,7 @@ const SceneUI = (() => {
     $('grp-prev').disabled = $('grp-next').disabled = !run || S.groups.length < 2;
     $('chips').innerHTML = S.order.map(rid => {
       const RR = S.R[rid], cls = 'chip' + (S.edit === rid ? ' editing' : '') + (run && !RR.ds ? ' idle' : '');
-      const tip = S.edit === rid ? '正在编辑' : S.edit ? `先关闭 ${S.edit} 的编辑页` : '单击打开编辑页';
+      const tip = S.edit === rid ? '正在编辑' : '单击切换编辑对象';
       return `<button class="${cls}" data-rid="${esc(rid)}" title="${tip}">${swatch(RR.col.m)}${esc(robotLabel(RR))}</button>`;
     }).join('');
     $('empty').hidden = S.order.length > 0;
@@ -91,7 +97,8 @@ const SceneUI = (() => {
     const set = (cmd, on) => { const b = document.querySelector(`.menu [data-cmd="${cmd}"]`); if (b) b.disabled = !on; };
     set('add-ds', has); set('manage', has || Object.keys(S.scene.models).length > 0); set('export', run && shown().length > 0);
   }
-  async function command(cmd) {
+  async function command(cmd, paths) {
+    if (Studio.previewing() && !(await Studio.resolvePreview())) return;
     if (S.busy || S.saving) return;
     try {
       switch (cmd) {
@@ -101,6 +108,7 @@ const SceneUI = (() => {
         case 'rename': return await rename();
         case 'export': return await exportHTML();
         case 'quit': return await quit();
+        case 'batch': return await BatchImport.open(paths);
         case 'add-robot': return await addRobot();
         case 'add-ds': return await addDatasets(S.edit || S.order[0]);
         case 'manage': return await manage();
@@ -187,7 +195,7 @@ const SceneUI = (() => {
       } catch (err) { st.urdf = null; st.summary = null; st.same = null; info.innerHTML = `<div class="err">URDF 不能用：${esc(err.message)}</div>`; }
     };
     showInfo();
-    const res = await modal({ title: `导入机器人 ${robotName}`, body, wide: true, buttons: [{ label: '取消', value: null }, { label: '导入', primary: true, before: async () => {
+    const res = await modal({ title: `导入机器人 ${robotName}`, hint: 'robot', body, wide: true, buttons: [{ label: '取消', value: null }, { label: '导入', primary: true, before: async () => {
       const m = modelArg(); if (!m) throw new Error('请先选择模型（已有模型或新的 URDF）');
       const csvs = st.files.filter(f => f.ok).map(f => f.path); if (!csvs.length) throw new Error('至少要有 1 条可用的数据集（CSV）');
       const req = { csvs, alias: aliasEl.value.trim() };
@@ -208,7 +216,7 @@ const SceneUI = (() => {
     const sel = body.querySelector('[data-a=rid]');
     body.querySelector('[data-a=csv]').appendChild(csvBlock(st, () => ({ model: S.R[st.rid].model })));
     sel.onchange = async () => { st.rid = sel.value; await st.recheck().catch(e => toastBad(e.message)); };
-    const res = await modal({ title: '添加数据集', body, wide: true, buttons: [{ label: '取消', value: null }, { label: '添加', primary: true, before: async () => {
+    const res = await modal({ title: '添加数据集', hint: 'one', body, wide: true, buttons: [{ label: '取消', value: null }, { label: '添加', primary: true, before: async () => {
       const csvs = st.files.filter(f => f.ok).map(f => f.path); if (!csvs.length) throw new Error('没有可用的 CSV');
       return await api('/api/dataset/add', { robot: st.rid, csvs });
     } }] });
@@ -219,7 +227,7 @@ const SceneUI = (() => {
   }
 
   // ---------------------------------------------------------------- 删除
-  const unsavedOf = (rid, did) => { const RR = S.R[rid]; return Object.values(RR ? RR.data : {}).filter(ds => ds.edits.size && (!did || ds.id === did)); };
+  const unsavedOf = (rid, did) => { const RR = S.R[rid]; return Object.values(RR ? RR.data : {}).filter(ds => EditStack.dirty(ds) && (!did || ds.id === did)); };
   async function deleteDataset(rid, did, { ask = true } = {}) {
     const RR = S.R[rid], d = RR && RR.pub.datasets.find(x => x.id === did); if (!d) return false;
     const un = unsavedOf(rid, did).length;
@@ -262,7 +270,7 @@ const SceneUI = (() => {
         <h4>场景文件夹</h4>${run ? `<div class="path">${esc(sc.folder)}</div><div class="line">回收站 ${sc.recycle_bytes ? kb(sc.recycle_bytes) : '空'} <button data-act="empty"${sc.recycle_bytes ? '' : ' disabled'}>清空回收站</button></div>`
           : '<p class="small">还没有运行，场景只在内存里。点「▶ 运行」后在程序目录的 场景/ 下创建文件夹并复制模型和数据。</p>'}`;
     };
-    await modal({ title: '管理机器人 / 数据集 / 模型', wide: true, buttons: [{ label: '关闭', value: true, primary: true }], cancelValue: true, onOpen: ctx => {
+    await modal({ title: '管理机器人 / 数据集 / 模型', hint: 'manage', wide: true, buttons: [{ label: '关闭', value: true, primary: true }], cancelValue: true, onOpen: ctx => {
       render(ctx);
       ctx.body.addEventListener('click', async e => {
         const t = e.target.closest('[data-act]'); if (!t || t.disabled) return;
@@ -293,16 +301,16 @@ const SceneUI = (() => {
   // 离开当前场景前：未保存编辑 → 保存 / 不保存（草稿保留）/ 取消；未运行但有机器人 → 确认丢弃
   async function confirmLeave(what) {
     if (isDirty()) {
-      await flushDraft();
-      const v = await modal({ title: what, body: `<p>当前场景有 ${allDS().filter(ds => ds.edits.size).length} 条数据集的编辑还没保存。</p><p class="small">不保存的话，编辑留在场景的 草稿.json 里，下次打开这个场景时可以恢复。</p>`,
-        buttons: [{ label: '取消', value: null }, { label: '不保存', value: 'leave', danger: true }, { label: '保存后继续', value: 'save', primary: true }] });
+      const written=await flushDraft();
+      const v = await modal({ title: what, body: `<p>当前场景有 ${allDS().filter(EditStack.dirty).length} 条数据集的编辑还没保存。</p><p class="small">${written?'已写入草稿，下次打开场景时可以恢复。':'草稿写入失败。可先保存数据集，或返回编辑器重试。'}</p>`,
+        buttons: [{ label: '取消', value: null }, ...(written ? [{ label: '保留草稿并继续', value: 'leave' }] : []), { label: '保存后继续', value: 'save', primary: true }] });
       if (!v) return false;
       if (v === 'save') return await UI.save();
       return true;
     }
     if (!running() && S.order.length)
       return await confirmM({ title: what, danger: true, ok: '丢弃并继续', body: `<p>当前场景还没有运行，导入的 ${S.order.length} 个机器人只在内存里，离开后会丢失。</p><p class="small">要保留就先点「▶ 运行」。</p>` });
-    if (S.draftT) await flushDraft();
+    if (S.draftT || S.writingDraft) await flushDraft();
     return true;
   }
   async function enter(st, msg) {
@@ -312,7 +320,7 @@ const SceneUI = (() => {
   }
   async function newScene() {
     if (!(await confirmLeave('新建场景'))) return;
-    await enter(await api('/api/scene/new', {}), '新场景：点「导入 ▾ → 导入机器人」开始');
+    await enter(await api('/api/scene/new', {}), '新场景：按 Ctrl+I 批量导入动作');
   }
   async function openScene() {
     const r = await api('/api/scenes');
@@ -322,11 +330,14 @@ const SceneUI = (() => {
       + (list.length ? list.map(s => `<div class="scn${s.folder === cur ? ' cur' : ''}"><div class="nm"><b>${esc(s.id)}</b>${s.name ? ' · ' + esc(s.name) : ''}<div class="small">${esc((s.robots || []).join('，') || '没有机器人')} · 更新于 ${esc(s.updated || '—')}</div></div>`
         + (s.folder === cur ? '<span class="small">当前</span>' : s.locked ? `<span class="warn" title="${esc(s.locked)}">已在别的窗口打开</span>` : '')
         + `<button data-open="${esc(s.folder)}"${s.folder === cur ? ' disabled' : ''}>打开</button></div>`).join('') : '<p class="none">还没有场景</p>');
-    const folder = await modal({ title: '打开场景', body, wide: true, buttons: [{ label: '取消', value: null }, { label: '其它位置的场景文件夹…', value: '__pick' }],
+    const folder = await modal({ title: '打开场景', hint: 'open', body, wide: true, buttons: [{ label: '取消', value: null }, { label: '其它位置的场景文件夹…', value: '__pick' }],
       onOpen: ctx => ctx.body.addEventListener('click', e => { const b = e.target.closest('[data-open]'); if (b && !b.disabled) ctx.close(b.dataset.open); }) });
     if (!folder) return;
     let target = folder;
     if (folder === '__pick') { [target] = await pickPaths('scene_dir', '选择场景文件夹（里面有 scene.json），在原位置打开'); if (!target) return; }
+    await openFolder(target);
+  }
+  async function openFolder(target) {
     if (!(await confirmLeave('打开场景'))) return;
     const st = await withBusy('打开场景…', () => api('/api/scene/open', { folder: target }));
     await enter(st, `已打开场景 ${st.scene.id}`);
@@ -348,10 +359,10 @@ const SceneUI = (() => {
     if (!running()) return alertM('导出离线对比 HTML', '先点「▶ 运行」创建场景文件夹。');
     const list = shown();
     if (!list.length || !S.group) return alertM('导出离线对比 HTML', '当前动作组里没有机器人。');
-    const dirty = list.filter(RR => RR.ds.edits.size);
+    const dirty = list.filter(RR => EditStack.dirty(RR.ds));
     if (dirty.length) {
       await flushDraft();
-      const v = await modal({ title: '导出离线对比 HTML', body: `<p>${dirty.map(RR => esc(robotLabel(RR))).join('、')} 有还没保存的编辑。</p><p class="small">导出的是已保存到场景 修改/ 里的文件。</p>`,
+      const v = await modal({ title: '导出离线对比 HTML', hint: 'export', body: `<p>${dirty.map(RR => esc(robotLabel(RR))).join('、')} 有还没保存的编辑。</p><p class="small">导出的是已保存到场景 修改/ 里的文件。</p>`,
         buttons: [{ label: '取消', value: null }, { label: '直接导出（不含未保存的编辑）', value: 'go' }, { label: '保存后导出', value: 'save', primary: true }] });
       if (!v) return;
       if (v === 'save' && !(await UI.save())) return;
@@ -360,7 +371,7 @@ const SceneUI = (() => {
     const r = await withBusy('导出中：打包模型和数据…', () => api('/api/export', { group: S.group, items }));
     const nmod = Object.values(r.modified).filter(n => n > 0).length;
     const lines = r.robots.map(id => `<div class="file">${esc(id)}：${r.modified[id] ? `${r.modified[id]} 帧有修改` : '没有修改'}</div>`).join('');
-    const v = await modal({ title: '已导出离线对比 HTML',
+    const v = await modal({ title: '已导出离线对比 HTML', hint: 'exported',
       body: `<p>动作组 <b>${esc(S.group)}</b>，${r.robots.length} 个机器人（${nmod} 个有修改），${kb(r.size)}。</p><div class="files">${lines}</div>`
         + `<div class="small" style="margin-top:8px">文件：<span class="path">${esc(r.path)}</span></div><p class="small">双击即可在浏览器里打开，不需要本程序；可以直接发给别人。</p>`,
       buttons: [{ label: '关闭', value: null }, { label: '打开所在文件夹', value: 'folder' }, { label: '用浏览器打开', value: 'open', primary: true }] });
@@ -381,29 +392,33 @@ const SceneUI = (() => {
   async function offerDraft() {
     const { draft } = await api('/api/draft');
     const items = (draft && draft.items) || []; if (!items.length) return;
-    const list = items.map(it => `<div class="file">${esc(it.robot)} / ${esc(it.dataset)}：${(it.edits || []).length} 帧</div>`).join('');
-    const v = await modal({ title: '恢复未保存的编辑？', body: `<p>上次${draft.time ? `（${esc(draft.time)}）` : ''}有没保存的编辑：</p><div class="files">${list}</div>`,
+    const list = items.map(it => `<div class="file">${esc(it.robot)} / ${esc(it.dataset)}：${(it.stage?.ops || []).length} 次区间操作，${(it.edits || []).length} 个手动关键帧</div>`).join('');
+    const v = await modal({ title: '恢复未保存的编辑？', hint: 'draft', body: `<p>上次${draft.time ? `（${esc(draft.time)}）` : ''}有没保存的编辑：</p><div class="files">${list}</div>`,
       buttons: [{ label: '丢弃草稿', value: 'drop', danger: true }, { label: '恢复', value: 'restore', primary: true }], cancelValue: null });
     if (v === 'drop') { await api('/api/draft', { draft: null }); toast('草稿已丢弃'); }
     else if (v === 'restore') {
       const { n, notes } = await withBusy('恢复草稿…', () => restoreDraft(draft));
       if (notes.length) await alertM('草稿已恢复（有提示）', `<p>恢复了 ${n} 条数据集的编辑。</p><div class="files">${notes.map(x => `<div class="file warn">${esc(x)}</div>`).join('')}</div>`);
       else toast(`已恢复 ${n} 条数据集的编辑（还没保存）`);
+    } else {
+      const {backup}=await api('/api/draft/archive',{});
+      if (backup) toast('未载入草稿，副本保存在 '+backup,5000);
     }
   }
   async function quit() {
     if (closing || quitting) return;
     quitting = true;
     try {
+      if (Studio.previewing() && !(await Studio.resolvePreview())) return;
       if (isDirty()) {
-        await flushDraft();
-        const v = await modal({ title: '退出', body: `<p>有 ${allDS().filter(ds => ds.edits.size).length} 条数据集的编辑还没保存。</p>`,
-          buttons: [{ label: '取消', value: null }, { label: '直接退出（草稿保留，下次可恢复）', value: 'quit', danger: true }, { label: '保存并退出', value: 'save', primary: true }] });
+        const written=await flushDraft();
+        const v = await modal({ title: '退出', body: `<p>有 ${allDS().filter(EditStack.dirty).length} 条数据集的编辑还没保存。</p>`,
+          buttons: [{ label: '取消', value: null }, { label: written ? '直接退出（草稿保留，下次可恢复）' : '草稿失败，返回修改', value: written ? 'quit' : null, danger: true }, { label: '保存并退出', value: 'save', primary: true }] });
         if (!v) return;
         if (v === 'save' && !(await UI.save())) return;
       } else if (!running() && S.order.length) {
         if (!(await confirmM({ title: '退出', danger: true, ok: '退出', body: `当前场景还没有运行，导入的 ${S.order.length} 个机器人不会保存。仍然退出？` }))) return;
-      } else if (S.draftT) await flushDraft();
+      } else if (S.draftT || S.writingDraft) await flushDraft();
       closing = true;
       await api('/api/app/quit', {}).catch(() => {});
       if (BOOT.mode !== 'qt') { const ov = $('loading'); ov.textContent = '程序已退出，可以关闭这个标签页。'; ov.classList.remove('hide'); }
@@ -424,6 +439,12 @@ const SceneUI = (() => {
     }
     document.addEventListener('click', closeMenus);
     addEventListener('keydown', e => {
+      if (e.code === 'F1' && stack.length) {
+        e.preventDefault(); e.stopImmediatePropagation();
+        const top = stack.at(-1);
+        if (!top.submitting) top.help?.click();
+        return;
+      }
       if (e.key !== 'Escape') return;
       if (stack.length) { e.preventDefault(); e.stopImmediatePropagation(); stack[stack.length - 1].cancel(); }
       else closeMenus();
@@ -449,7 +470,7 @@ const SceneUI = (() => {
       addEventListener('beforeunload', e => { if (!closing && (isDirty() || (!running() && S.order.length))) { e.preventDefault(); e.returnValue = ''; } });
     }
   }
-  return { bind, modal, modalOpen, alertM, confirmM, promptM, pickPaths, updateBar, addDatasets, deleteDataset, deleteRobot, offerDraft, quit,
+  return { bind, command, openFolder, modal, modalOpen, alertM, confirmM, promptM, pickPaths, updateBar, addDatasets, deleteDataset, deleteRobot, offerDraft, quit,
     closing: () => closing };
 })();
 init();

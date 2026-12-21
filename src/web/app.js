@@ -20,7 +20,7 @@ const S = {
   n: 0, cur: 0, fcur: 0, playing: false, speed: 1, loop: true, thr: 0.01,
   edit: null, undo: [], redo: [], dragRow: null,
   cross: [], crossGen: 0, showGen: 0, crossDone: true, modF: new Uint8Array(0), pendF: new Uint8Array(0),
-  busy: 0, saving: false, follow: null, followPref: null, idleX: 0, draftT: null, scenesDir: '',
+  busy: 0, saving: false, follow: null, followPref: null, idlePref:null, idleX: 0, draftT: null, scenesDir: '',
 };
 let renderer, scene3, camera, controls, wrapper;
 let marksDirty = true, ticksDirty = true;
@@ -51,9 +51,11 @@ function lockControls() {
 }
 const running = () => !!(S.scene && S.scene.running);
 const allDS = () => S.order.flatMap(rid => Object.values(S.R[rid].data));
-const isDirty = () => allDS().some(ds => ds.edits.size > 0);
-const shown = () => S.order.map(rid => S.R[rid]).filter(RR => RR.ds);
-const robotLabel = RR => `${RR.id} · ${RR.pub.alias}`;
+const isDirty = () => allDS().some(EditStack.dirty);
+const viewWork = ds => ds.preview || ds.work;
+const shown = () => S.order.map(rid => S.R[rid]).filter(RR => RR?.ds);
+const aliasFor = (RR,ds=RR.ds) => (RR.pub.auto_alias && ds?.meta?.role) || RR.pub.alias;
+const robotLabel = RR => aliasFor(RR) ? `${RR.id} · ${aliasFor(RR)}` : RR.id;
 const modelOf = RR => S.models[RR.model];
 
 // ---------------------------------------------------------------- 三维场景
@@ -71,11 +73,11 @@ function setupScene() {
   camera = new THREE.PerspectiveCamera(45, 1, 0.05, 300); camera.position.set(6, 2, 0);
   controls = new THREE.OrbitControls(camera, renderer.domElement); controls.target.set(0, 0.9, 0);
   controls.addEventListener('change', () => { marksDirty = true; });
-  let viewT = null;
+  renderer.domElement.addEventListener('webglcontextrestored', () => { marksDirty = true; });
   controls.addEventListener('end', () => {
     if (!running()) return;
-    clearTimeout(viewT);
-    viewT = setTimeout(() => {
+    clearTimeout(S.viewT);
+    S.viewT = setTimeout(() => {
       const view = { pos: camera.position.toArray().map(v => +v.toFixed(4)), target: controls.target.toArray().map(v => +v.toFixed(4)) };
       S.scene.view = view; api('/api/scene/meta', { view }).catch(() => {});
     }, 1500);
@@ -91,11 +93,16 @@ function setupScene() {
     if (!d || e.button !== 0 || d.b !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) >= 5 || performance.now() - d.t > 400) return;
     const rect = renderer.domElement.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera({ x: (e.clientX - rect.left)/rect.width*2 - 1, y: -(e.clientY - rect.top)/rect.height*2 + 1 }, camera);
-    const objs = [];
-    for (const rid of S.order) for (const L of Object.values(S.R[rid].layers)) if (L.root.visible)
-      L.root.traverse(o => { if (o.isMesh && o.userData.rid !== undefined) objs.push(o); });
+    const objs = [], target=Studio.pickTarget();
+    for (const rid of S.order) {
+      if (target && target!==rid) continue;
+      const {layers}=S.R[rid];
+      for (const L of target ? [layers.m] : Object.values(layers)) if (L.root.visible)
+        L.root.traverse(o => { if (o.isMesh && o.userData.rid !== undefined) objs.push(o); });
+    }
     const hit = ray.intersectObjects(objs, false)[0];
-    if (hit) UI.robotClicked(hit.object.userData.rid, hit.object.userData.li);
+    if (!hit && target) toast('请在目标 '+target+' 的实心模型上点选');
+    if (hit && !Studio.pick(hit)) UI.robotClicked(hit.object.userData.rid, hit.object.userData.li);
   });
 }
 
@@ -114,8 +121,9 @@ async function loadModel(mid, info, progress) {
   // 连杆系顶点（含 visual origin 与 scale，去重）：拟合碰撞胶囊、计算零位离地高度
   const verts = {};
   for (const [name, l] of Object.entries(raw.links)) {
-    const seen = new Set(), out = [];
+    const out = [];
     for (const v of l.visuals) {
+      const seen = new Set();
       const pos = geos[v.mesh].attributes.position.array, q = EC.qrpy(v.rpy), s = v.scale || [1, 1, 1];
       for (let i = 0; i < pos.length; i += 3) {
         const key = pos[i] + ',' + pos[i+1] + ',' + pos[i+2]; if (seen.has(key)) continue; seen.add(key);
@@ -137,7 +145,7 @@ async function loadModel(mid, info, progress) {
     for (const v of verts[name]) { const w = EC.qrot(q, v); minZ = Math.min(minZ, w[2] + P[li*3+2]); }
   });
   const head = M.li.head_yaw_link;
-  return { mid, sha: info.sha, raw, M, B, geos, bodyOfLink, lift: isFinite(minZ) ? -minZ : 0,
+  return { mid, sha: info.sha, raw, M, B, geos, rig: Rig.build(M, verts), bodyOfLink, lift: isFinite(minZ) ? -minZ : 0,
     headLi: head ?? topLi, headOff: head !== undefined ? .24 : .15,
     sP: new Float64Array(M.nL*3), sQ: new Float64Array(M.nL*4), rows: null, keyNames: null };
 }
@@ -200,7 +208,7 @@ function disposeRobot(rid) {
   RR.caps.forEach(c => { c.mat.dispose(); c.geos.forEach(g => g.dispose()); });
   RR.marker.remove();
   const gone = new Set(Object.values(RR.data));
-  S.undo = S.undo.filter(e => !gone.has(e.ds)); S.redo = S.redo.filter(e => !gone.has(e.ds));
+  EditStack.forget(S, gone);
   delete S.R[rid];
   if (S.edit === rid) UI.close();
 }
@@ -244,7 +252,7 @@ function updatePub(pub) {
     for (const did of Object.keys(RR.data)) if (!ids.has(did)) {
       const ds = RR.data[did]; delete RR.data[did];
       if (RR.ds === ds) RR.ds = null;
-      S.undo = S.undo.filter(e => e.ds !== ds); S.redo = S.redo.filter(e => e.ds !== ds);
+      EditStack.forget(S, new Set([ds]));
     }
     for (const d of p.datasets) if (RR.data[d.id]) { RR.data[d.id].meta = d; RR.data[d.id].name = d.name; }
   }
@@ -267,12 +275,13 @@ async function loadDS(rid, did) {
   const j = await api(`/api/dataset?robot=${enc(rid)}&id=${enc(did)}`);
   const orig = Float64Array.from(j.orig), saved = j.mod ? Float64Array.from(j.mod) : orig;
   const ds = { rid, id: did, name: meta.name, group: meta.group, meta, nc: j.nc, olen: j.frames, len: j.mod ? j.mod_frames : j.frames,
-    orig, saved, work: saved, edits: new Map(), mtime: j.mtime, log: j.log || [], warns: j.warns || [], mf: null, pf: null };
+    orig, saved, work: saved, stage: null, preview: null, edits: new Map(), mtime: j.mtime, log: j.log || [], warns: j.warns || [], mf: null, pf: null };
   dsFlags(ds);
   RR.data[did] = ds;
   return ds;
 }
 async function showGroup(g, { keepFrame = true, recenter = false } = {}) {
+  Studio.cancel(false);
   const gen = ++S.showGen;
   S.group = g;
   if (running()) {
@@ -297,12 +306,16 @@ async function showGroup(g, { keepFrame = true, recenter = false } = {}) {
   S.follow = null;
   $('slider').max = String(Math.max(1, S.n - 1));
   if (S.followPref === null) $('follow').checked = vis.length > 2;
+  // 同场景导入单双人、多人混合动作时，空闲机器人不参与取景。
+  $('idle-control').hidden = !running() || !vis.length || vis.length === S.order.length;
+  if (S.idlePref === null) $('show-idle').checked = !S.scene.robots.some(r=>r.datasets.some(d=>d.role!=null));
   combineFlags();
   S.cross = new Array(S.n); ticksDirty = true;
+  Timeline.groupChanged();
   lockControls();
   apply(S.cur, { force: true });
   if (recenter) placeCamera();
-  UI.groupChanged();
+  UI.groupChanged(); Studio.sync();
   SceneUI.updateBar();
   if (running() && g !== S.scene.group && g !== null) { S.scene.group = g; api('/api/scene/meta', { group: g }).catch(() => {}); }
   recomputeCross();
@@ -332,7 +345,7 @@ function crossAt(f) {
   const Bs = {}, worlds = {};
   for (const RR of shown()) {
     const md = modelOf(RR), ds = RR.ds;
-    EC.fk(md.M, ds.work, Math.min(f, ds.len - 1), md.sP, md.sQ);
+    EC.fk(md.M, viewWork(ds), Math.min(f, ds.len - 1), md.sP, md.sQ);
     Bs[RR.id] = md.B; worlds[RR.id] = EC.worldCaps(md.B, md.sP, md.sQ);
   }
   return EC.crossingsForRoles(Bs, worlds);
@@ -352,20 +365,32 @@ function combineFlags() {
   S.modF = new Uint8Array(S.n); S.pendF = new Uint8Array(S.n);
   for (const RR of shown()) { const ds = RR.ds; for (let f = 0; f < ds.len; f++) { S.modF[f] |= ds.mf[f]; S.pendF[f] |= ds.pf[f]; } }
 }
-// 编辑后：重算这一条数据集的结果，只对变化的帧重算交叉。
-function recomputeWork(ds) {
-  const nw = ds.edits.size ? EC.computeWork(ds.saved, ds.len, ds.nc, ds.edits) : ds.saved;
-  const old = ds.work, changed = [];
-  if (old !== nw) for (let f = 0; f < ds.len; f++) if (EC.rowDiffers(old, nw, f, ds.nc)) changed.push(f);
-  ds.work = nw; dsFlags(ds);
-  if (S.R[ds.rid] && S.R[ds.rid].ds === ds) {
-    const set = new Set(changed);
-    if (set.has(ds.len - 1)) for (let f = ds.len; f < S.n; f++) set.add(f);
-    for (const f of set) if (f < S.n) S.cross[f] = crossAt(f);
-    combineFlags();
-    if (changed.length && S.crossDone) UI.jumps();
+// 同一笔操作中的角色一起换层。长区间按帧分批更新交叉，不阻塞实时拖动。
+function invalidateWork(changes, live = false) {
+  let changed = false;
+  for (const [ds,old] of changes) {
+    if (S.R[ds.rid]?.ds !== ds) continue;
+    const nw = viewWork(ds);
+    if (old === nw) continue;
+    for (let f=0; f<ds.len; f++) if (EC.rowDiffers(old,nw,f,ds.nc)) {
+      changed = true;
+      S.cross[f] = undefined;
+      if (f===ds.len-1) S.cross.fill(undefined,ds.len);
+    }
   }
-  ticksDirty = true; markDraft();
+  ticksDirty = true;
+  if (changed || (S.liveCross && !live)) {
+    ++S.crossGen; S.crossDone=false; S.liveCross=live;
+    if (!live) recomputeCross();
+  }
+}
+function recomputeWork(input) {
+  const list = Array.isArray(input) ? input : [input];
+  const changes = list.map(ds => [ds,viewWork(ds)]);
+  for (const ds of list) { ds.work=EditStack.compute(ds); dsFlags(ds); }
+  combineFlags();
+  invalidateWork(changes,!!S.dragRow);
+  Studio.dataChanged(); markDraft();
 }
 
 // ---------------------------------------------------------------- 显示
@@ -383,18 +408,19 @@ function apply(f, opts = {}) {
   f = S.n ? Math.max(0, Math.min(S.n - 1, Math.round(f))) : 0;
   S.cur = f; if (!S.playing) S.fcur = f;
   const showO = $('show-orig').checked, showM = $('show-mod').checked, showC = $('show-caps').checked;
+  const showIdle = $('show-idle').checked || !S.n;
   const cs = run ? crossNow(f) : [], hot = {};
   cs.forEach(c => { (hot[c.a] ||= new Set()).add(c.i); (hot[c.b] ||= new Set()).add(c.j); });
   for (const rid of S.order) {
     const RR = S.R[rid], ds = RR.ds, Lo = RR.layers.o, Lm = RR.layers.m, md = modelOf(RR);
     RR.state = !run ? 'zero' : !ds ? 'idle' : f >= ds.len ? 'ended' : 'play';
     if (RR.state === 'zero' || RR.state === 'idle') {
-      Lo.root.visible = false; Lm.root.visible = RR.state === 'zero' || showM || showO;
+      Lo.root.visible = false; Lm.root.visible = RR.state === 'zero' || (showIdle && (showM || showO));
       pose(RR, 'm', RR.zero, 0);
     } else {
       Lo.root.visible = showO; Lm.root.visible = showM;
       if (showO) pose(RR, 'o', ds.orig, Math.min(f, ds.olen - 1));
-      if (showM) pose(RR, 'm', ds.work, Math.min(f, ds.len - 1));
+      if (showM) pose(RR, 'm', viewWork(ds), Math.min(f, ds.len - 1));
     }
     setLook(RR, RR.state === 'idle' ? .3 : RR.state === 'ended' ? .55 : 1);
     const h = hot[rid], editing = S.edit === rid;
@@ -409,7 +435,7 @@ function apply(f, opts = {}) {
   else S.follow = null;
   marksDirty = true;
   $('slider').value = String(f);
-  $('time').textContent = !run ? '未运行（零位）' : S.n ? `frame ${String(f).padStart(4, '0')} / ${S.n - 1}   t = ${(f/FPS).toFixed(2)} s` : '当前动作组没有数据';
+  Timeline.time(f); Studio.updateFrame(f);
   UI.crossPanel(cs);
   if (!S.playing || opts.force || performance.now() - (S._lastPanel || 0) > 120) { S._lastPanel = performance.now(); UI.updateValues(); }
   drawTicks();
@@ -432,7 +458,7 @@ function centerCamera(dir) {
 }
 // 镜头跟随：只跟各机器人根位置的中心（拖关节滑块不改变跟踪点）；只在换帧时平移，保留用户的旋转/缩放/平移偏移。
 function followState(f, showM) {
-  const pts = shown().map(RR => { const ds = RR.ds, a = showM ? ds.work : ds.orig, i = Math.min(f, (showM ? ds.len : ds.olen) - 1)*ds.nc;
+  const pts = shown().map(RR => { const ds = RR.ds, a = showM ? viewWork(ds) : ds.orig, i = Math.min(f, (showM ? ds.len : ds.olen) - 1)*ds.nc;
     return new THREE.Vector3(a[i], a[i+2], -a[i+1]); });
   const center = pts.reduce((s, p) => s.add(p), new THREE.Vector3()).multiplyScalar(1/pts.length);
   return { f, center, radius: Math.max(...pts.map(p => p.distanceTo(center))) + 1.25 };
@@ -466,32 +492,14 @@ function updateMarkers() {
 }
 
 // ---------------------------------------------------------------- 时间轴
-let tickBase;
-function drawTicks() {
-  const cv = $('ticks'), w = cv.clientWidth || 800, h = 28, dpr = devicePixelRatio || 1;
-  tickBase ||= document.createElement('canvas');
-  if (cv.width !== Math.round(w*dpr) || cv.height !== Math.round(h*dpr)) {
-    cv.width = tickBase.width = Math.round(w*dpr); cv.height = tickBase.height = Math.round(h*dpr); ticksDirty = true;
-  }
-  const ctx = cv.getContext('2d'), n = Math.max(1, S.n - 1), x = f => f/n*w, bw = Math.max(1.5, w/n);
-  if (ticksDirty) {
-    ticksDirty = false; const bg = tickBase.getContext('2d'); bg.setTransform(dpr, 0, 0, dpr, 0, 0);
-    bg.fillStyle = '#151b21'; bg.fillRect(0, 0, w, h);
-    const row = (y, hh, test, color) => { bg.fillStyle = color; for (let f = 0; f < S.n; f++) if (test(f)) bg.fillRect(x(f) - bw/2, y, bw, hh); };
-    row(1, 8, f => S.modF[f], 'rgba(255,205,60,.85)'); row(10, 8, f => S.pendF[f], 'rgba(255,140,50,.55)');
-    bg.fillStyle = '#ff9a3c'; for (const RR of shown()) for (const f of RR.ds.edits.keys()) bg.fillRect(x(f) - 1, 9, 2, 10);
-    row(19, 8, f => S.cross[f]?.[0]?.pen > S.thr, 'rgba(255,70,70,.85)');
-  }
-  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(tickBase, 0, 0);
-  if (S.n) { ctx.fillStyle = '#cfe3ff'; ctx.fillRect((x(S.cur) - 1)*dpr, 0, 2*dpr, cv.height); }
-}
+function drawTicks() { Timeline.draw(); }
 function crossClusters() {
   const fr = []; for (let f = 0; f < S.n; f++) if (S.cross[f] && S.cross[f].length && S.cross[f][0].pen > S.thr) fr.push(f);
   return { frames: fr, clusters: EC.clusters(fr, 2) };
 }
 
 // ---------------------------------------------------------------- 播放 / 键盘
-function play() { if (!S.n) return; S.playing = true; S._last = performance.now(); $('btn-play').textContent = '⏸ 暂停'; }
+function play() { if (!S.n) return; Handles.invalidate(); const [a,b] = Timeline.bounds(); if (S.cur<a || S.cur>=b) apply(a); S.playing = true; S._last = performance.now(); $('btn-play').textContent = '⏸ 暂停'; }
 function stop() { if (S.playing) { S.playing = false; apply(S.cur, { force: true }); } $('btn-play').textContent = '▶ 播放'; }
 function toggle() { S.playing ? stop() : play(); }
 function go(f) { stop(); apply(f); }
@@ -500,10 +508,13 @@ function animate(now) {
   if (S.playing && S.n) {
     const dt = Math.min(.1, (now - S._last)/1000); S._last = now;
     let f = S.fcur + dt*FPS*S.speed;
-    if (f > S.n - 1) { if (S.loop) f = 0; else { f = S.n - 1; S.fcur = f; stop(); } }
-    S.fcur = f; if (Math.round(f) !== S.cur) apply(f);
+    const [a,b] = Timeline.bounds();
+    if (f >= b+1) { if (S.loop) f = a+(f-a)%(b-a+1); else { f = b; S.fcur = f; stop(); } }
+    if (f > b && f < b+1) { S.fcur=f; if (S.cur!==b) apply(b); } else {
+    S.fcur = f; if (Math.round(f) !== S.cur) apply(f); }
   }
-  controls.update(); renderer.render(scene3, camera); updateMarkers();
+  controls.update(); Handles.draw();
+  if (marksDirty) { renderer.render(scene3, camera); updateMarkers(); }
 }
 function nextOf(test, dir = 1) {
   for (let k = 1; k < S.n; k++) { const f = (S.cur + dir*k + S.n) % S.n; if (test(f) && !test((f - dir + S.n) % S.n)) return f; }
@@ -521,10 +532,13 @@ function bindKeys() {
     if (SceneUI.modalOpen() || S.busy || S.saving) { if (ctrl && e.code === 'KeyS') e.preventDefault(); return; }
     const t = e.target, typing = (t.tagName === 'INPUT' && !['range', 'checkbox'].includes(t.type)) || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA';
     if (ctrl && e.code === 'KeyS') { e.preventDefault(); UI.save(); return; }
+    if (ctrl && e.code === 'KeyI' && !typing) { e.preventDefault(); SceneUI.command('batch'); return; }
+    if (Studio.shortcut(e,typing)) return;
     if (typing) return;
     if (ctrl && e.code === 'KeyZ') { e.preventDefault(); e.shiftKey ? UI.redo() : UI.undo(); return; }
     if (ctrl && e.code === 'KeyY') { e.preventDefault(); UI.redo(); return; }
     if (ctrl || e.altKey) return;
+    if (Timeline.shortcut(e)) return;
     if (e.code === 'BracketLeft') return stepGroup(-1);
     if (e.code === 'BracketRight') return stepGroup(1);
     if (e.code === 'Digit1') return $('show-orig').click();
@@ -549,8 +563,8 @@ function bindControls() {
   $('loop').onchange = e => { S.loop = e.target.checked; };
   for (const id of ['show-orig', 'show-mod', 'show-caps']) $(id).onchange = () => apply(S.cur, { force: true });
   $('follow').onchange = e => { S.followPref = e.target.checked; S.follow = null; apply(S.cur, { force: true }); };
+  $('show-idle').onchange = e => { S.idlePref = e.target.checked; apply(S.cur, { force: true }); };
   $('thr').onchange = e => { S.thr = Math.max(0, parseFloat(e.target.value) || 0)/100; ticksDirty = true; UI.refresh(); };
-  $('ticks').onclick = e => { if (!S.n) return; const r = $('ticks').getBoundingClientRect(); go(Math.round((e.clientX - r.left)/r.width*(S.n - 1))); };
   $('grp-select').onchange = e => showGroup(e.target.value);
   $('grp-prev').onclick = () => stepGroup(-1); $('grp-next').onclick = () => stepGroup(1);
 }
@@ -558,8 +572,8 @@ function bindControls() {
 // ---------------------------------------------------------------- 草稿（未保存编辑自动存到场景的 草稿.json，2 秒防抖）
 function draftBody() {
   const items = [];
-  for (const ds of allDS()) if (ds.edits.size)
-    items.push({ robot: ds.rid, dataset: ds.id, mtime: ds.mtime,
+  for (const ds of allDS()) if (EditStack.dirty(ds))
+    items.push({ robot: ds.rid, dataset: ds.id, mtime: ds.mtime, stage: EditStack.pack(ds),
       edits: [...ds.edits].map(([f, m]) => [f, [...m].map(([k, e]) => [k, { t: e.t, pre: e.pre || 0, post: e.post || 0 }])]) });
   return items.length ? { items } : null;
 }
@@ -570,46 +584,67 @@ function markDraft() {
 async function flushDraft() {
   clearTimeout(S.draftT); S.draftT = null;
   if (!running()) return;
-  try { await api('/api/draft', { draft: draftBody() }); } catch (e) { console.warn('草稿保存失败', e); }
+  const draft = draftBody();
+  try {
+    // 队列保持写入顺序，避免体积较大的旧草稿覆盖刚保存的结果。
+    const task = (S.writingDraft || Promise.resolve()).catch(() => {}).then(() => api('/api/draft', { draft }));
+    S.writingDraft = task;
+    try { await task; } finally { if (S.writingDraft === task) S.writingDraft = null; }
+    return true;
+  } catch (e) { toastBad('草稿保存失败，请及时保存数据集。' + e.message); return false; }
 }
 // 把草稿里的编辑放回对应数据集（逐条校验；数据集不存在或数值不合法的条目跳过）
 async function restoreDraft(draft) {
-  const notes = []; let n = 0;
+  const notes = [], recovered = [];
   for (const it of (draft && draft.items) || []) {
     const RR = S.R[it.robot], meta = RR && RR.pub.datasets.find(d => d.id === it.dataset);
     if (!meta) { notes.push(`${it.robot}/${it.dataset}：数据集已不存在，跳过`); continue; }
     let ds;
     try { ds = await loadDS(it.robot, it.dataset); } catch (e) { notes.push(`${it.robot}/${it.dataset}：${e.message}`); continue; }
+    if (it.stage && it.mtime !== ds.mtime) {
+      notes.push(`${it.robot}/${it.dataset} 的修改版文件已经变过，未套用旧区间草稿`); continue;
+    }
     if (it.mtime !== ds.mtime) notes.push(`${it.robot}/${it.dataset}：修改版文件在草稿之后变过，请检查`);
     const edits = new Map(); let bad = 0;
     for (const [f, list] of it.edits || []) {
       if (!Number.isInteger(f) || f < 0 || f >= ds.len) { bad++; continue; }
       for (const [k0, e] of list || []) {
         const k = k0 === 'rot' ? 'rot' : Number(k0), pre = Math.max(0, Math.min(500, e.pre | 0)), post = Math.max(0, Math.min(500, e.post | 0));
-        const okT = k === 'rot' ? Array.isArray(e.t) && e.t.length === 4 && e.t.every(isFinite) && Math.hypot(...e.t) > .5
-          : Number.isInteger(k) && k >= 0 && k < ds.nc && (k < 3 || k > 6) && isFinite(e.t);
+        const okT = k === 'rot' ? Array.isArray(e.t) && e.t.length === 4 && e.t.every(Number.isFinite) && Math.hypot(...e.t) > .5
+          : Number.isInteger(k) && k >= 0 && k < ds.nc && (k < 3 || k > 6) && Number.isFinite(e.t);
         if (!okT) { bad++; continue; }
         if (!edits.has(f)) edits.set(f, new Map());
         edits.get(f).set(k, { t: k === 'rot' ? EC.qnorm(e.t) : +e.t, pre, post });
       }
     }
     if (bad) notes.push(`${it.robot}/${it.dataset}：${bad} 项无效，已跳过`);
-    if (edits.size) { ds.edits = edits; recomputeWork(ds); n++; }
+    try {
+      const stage = EditStack.unpack(ds,it.stage);
+      if (edits.size || stage) recovered.push({ ds, edits, stage });
+    } catch (e) { notes.push(`${it.robot}/${it.dataset}：${e.message}`); }
   }
+  if (notes.length) {
+    const {backup}=await api('/api/draft/archive',{});
+    if (backup) notes.push('已保留恢复前的草稿副本 '+backup);
+  }
+  for (const {ds,edits,stage} of recovered) { ds.edits=edits; ds.stage=stage; }
+  if (recovered.length) recomputeWork(recovered.map(r=>r.ds));
   await showGroup(S.group);
   UI.refresh();
-  return { n, notes };
+  return { n: recovered.length, notes };
 }
 
 // ---------------------------------------------------------------- 打开 / 关闭
 function resetAll() {
+  clearTimeout(S.viewT);
+  Studio.reset(); Timeline.reset(); ++S.crossGen;
   stop();
   clearTimeout(S.draftT); S.draftT = null;
   if (S.edit) UI.close();
   for (const rid of Object.keys(S.R)) disposeRobot(rid);
   for (const mid of Object.keys(S.models)) disposeModel(mid);
   Object.assign(S, { R: {}, order: [], groups: [], group: null, n: 0, cur: 0, fcur: 0, undo: [], redo: [], cross: [], follow: null,
-    followPref: null, modF: new Uint8Array(0), pendF: new Uint8Array(0) });
+    followPref: null, idlePref:null, modF: new Uint8Array(0), pendF: new Uint8Array(0) });
   $('note').value = ''; $('save-msg').textContent = '';
 }
 async function loadScene(pub) {
@@ -621,10 +656,11 @@ async function loadScene(pub) {
 window.APP = {
   // Qt 关窗时调用：返回 false = 可以直接关；true = 页面自己处理（弹窗后调用 /api/app/quit）
   requestClose() {
-    if (SceneUI.closing()) return true;
+    if (SceneUI.closing() || S.busy || S.saving) return true;
+    if (Studio.previewing()) { SceneUI.quit(); return true; }
     const unsavedScene = !running() && S.order.length > 0;
     if (!isDirty() && !unsavedScene) {
-      if (!S.draftT) return false;
+      if (!S.draftT && !S.writingDraft) return false;
       flushDraft().finally(() => api('/api/app/quit', {}).catch(() => {}));
       return true;
     }
@@ -635,7 +671,7 @@ window.APP = {
 
 async function init() {
   try {
-    setupScene(); bindControls(); bindKeys(); UI.bind(); SceneUI.bind();
+    setupScene(); bindControls(); bindKeys(); UI.bind(); SceneUI.bind(); Timeline.bind(); Studio.bind(); Handles.bind();
     const st = await api('/api/state');
     S.scenesDir = st.scenes_dir;
     await loadScene(st.scene);

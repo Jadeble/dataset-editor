@@ -13,7 +13,6 @@
 未点“运行”前，场景只在内存里，模型和 CSV 都从原位置只读。
 """
 import datetime
-import glob
 import hashlib
 import json
 import math
@@ -28,6 +27,7 @@ from pathlib import Path
 
 import urdf_model
 
+_KEEP_DRAFT = object()
 FORMAT = 1
 FPS = 50
 KEEP_BACKUPS = 30
@@ -77,9 +77,10 @@ def inside(path, folder):
     return os.path.commonpath([path, folder]) == folder
 
 
-def read_csv(path, nc):
-    rows = []
-    with open(path, encoding="utf-8") as f:
+def csv_rows(path, nc=None):
+    """预检和载入使用完全相同的数值规则。扫描时不在内存中积累整条动作。"""
+    count = 0
+    with open(path, encoding="utf-8-sig") as f:
         for ln, line in enumerate(f, 1):
             line = line.strip()
             if not line:
@@ -88,14 +89,27 @@ def read_csv(path, nc):
                 vals = [float(x) for x in line.split(",")]
             except ValueError:
                 raise SceneError(f"{Path(path).name} 第 {ln} 行不是数字（CSV 应无表头）") from None
+            if nc is None:
+                nc = len(vals)
+                if nc < 7:
+                    raise SceneError(f"{Path(path).name} 至少需要 7 列位置与四元数数据，实际有 {nc} 列")
             if len(vals) != nc:
                 raise SceneError(f"{Path(path).name} 第 {ln} 行有 {len(vals)} 列，该模型需要 {nc} 列（7 + {nc - 7} 个关节）")
             if not all(math.isfinite(v) for v in vals) or not any(vals[3:7]):
                 raise SceneError(f"{Path(path).name} 第 {ln} 行存在无效数值或零四元数")
-            rows.append(vals)
-    if not rows:
+            count += 1
+            yield vals
+    if not count:
         raise SceneError(f"{Path(path).name} 是空文件")
-    return rows
+
+
+def read_csv(path, nc):
+    return list(csv_rows(path, nc))
+
+
+def dataset_alias(robot, dataset):
+    """复用同一机器人时，跟随动作组显示实际角色。手动改过的别名优先。"""
+    return (dataset.get("role") if robot.get("auto_alias") else None) or robot["alias"]
 
 
 def csv_shape(path):
@@ -372,8 +386,8 @@ class Scene:
             raise SceneError(f"找不到文件 {p}")
         if p.suffix.lower() != ".csv":
             raise SceneError(f"{p.name} 不是 CSV 文件")
-        rows = read_csv(p, nc)
-        return p, sha_file(p), len(rows)
+        frames = sum(1 for _ in csv_rows(p, nc))
+        return p, sha_file(p), frames
 
     def _add_dataset(self, r, src, sha, frames):
         src = Path(src)
@@ -417,6 +431,8 @@ class Scene:
         if alias is not None:
             alias = str(alias).strip()[:40]
             r["alias"] = alias or r["alias"]
+            if alias:
+                r["auto_alias"] = False
         if active is not None:
             if active and active not in {d["id"] for d in r["datasets"]}:
                 raise SceneError(f"机器人 {rid} 没有数据集 {active}")
@@ -527,12 +543,12 @@ class Scene:
         self._mod_cache[str(pm)] = (key, res)
         return res
 
-    def save(self, items, force=False, log=None):
+    def save(self, items, force=False, log=None, draft=_KEEP_DRAFT):
         if not self.running:
             raise SceneError("场景还没有运行，不能保存")
         if not isinstance(items, list) or not items:
             raise SceneError("没有需要保存的数据")
-        plan, conflicts = [], []
+        plan, conflicts, targets = [], [], {}
         mod_root, orig_root = self.path("修改"), self.path("原始")
         for it in items:
             r, d = self.dataset(it.get("robot"), it.get("dataset"))
@@ -541,7 +557,10 @@ class Scene:
             if not inside(target, mod_root) or inside(target, orig_root) or not inside(target, self.folder):
                 raise SceneError("拒绝写入：目标不在本场景的 修改/ 文件夹内")
             key = f"{r['id']}/{d['id']}"
-            if not force and mtime(target) != it.get("mtime"):
+            if target.resolve() in targets:
+                raise SceneError(f"重复的保存目标 {key}")
+            targets[target.resolve()] = mtime(target)
+            if not force and targets[target.resolve()] != it.get("mtime"):
                 conflicts.append(key)
             expected = d["frames"]
             if target.exists():
@@ -558,30 +577,109 @@ class Scene:
             plan.append((r, d, target, rows, key))
         if conflicts:
             raise Conflict(conflicts)
-        written = {}
-        for r, d, target, rows, key in plan:
-            bk = self._backup(r["id"], target)
-            atomic_write(target, fmt_rows(rows), mode=0o644)
-            written[key] = dict(file=d["mod"], backup=bk, mtime=mtime(target))
-        entry = dict(log or {}, time=now_text(), files=sorted(written))
-        self._append_log(entry)
-        self.save_meta()
+        return self._save_batch(plan, log, draft, targets)
+
+    def _save_batch(self, plan, log, draft, expected):
+        """先写临时文件，准备好所有旧版副本才开始替换。发生 I/O 异常时按相反顺序恢复。"""
+        tmp = Path(tempfile.mkdtemp(prefix=".保存中_", dir=self.folder))
+        previous = tmp / "old"
+        written, batch, committed, backups = {}, [], [], []
+        retain = False
+        try:
+            previous.mkdir()
+            for i, (r, d, target, rows, key) in enumerate(plan):
+                target.parent.mkdir(parents=True, exist_ok=True)
+                new = tmp / f"{i}.csv"
+                atomic_write(new, fmt_rows(rows), mode=0o644)
+                batch.append((new, target, None))
+                written[key] = dict(file=d["mod"], backup=None)
+            entry = dict(log or {}, time=now_text(), files=sorted(written))
+            names = [LOG_JSON, LOG_MD, SCENE_FILE]
+            if draft is not _KEEP_DRAFT:
+                names.append(DRAFT_FILE)
+            for name in names:
+                old = self.path(name)
+                if old.exists():
+                    shutil.copy2(old, previous / name)
+                    if name in (LOG_JSON, LOG_MD):
+                        shutil.copy2(old, tmp / name)
+            self._append_log(entry, tmp)
+            damaged = LOG_JSON + ".损坏备份"
+            if (tmp / damaged).exists():
+                names.append(damaged)
+                if self.path(damaged).exists():
+                    shutil.copy2(self.path(damaged), previous / damaged)
+            updated = now_text()
+            write_json(tmp / SCENE_FILE, dict(self.data, updated=updated))
+            if draft is not _KEEP_DRAFT and draft:
+                write_json(tmp / DRAFT_FILE, dict(draft, time=updated))
+            for name in names:
+                old = previous / name
+                new = None if name == DRAFT_FILE and not draft else tmp / name
+                batch.append((new, self.path(name), old if old.exists() else None))
+            for i, (r, d, target, _, key) in enumerate(plan):
+                bk = self._backup(r["id"], target)
+                if bk:
+                    written[key]["backup"] = bk
+                    backups.append(self.path(bk))
+                    batch[i] = (batch[i][0], target, self.path(bk))
+            for new, target, backup in batch:
+                path = target.resolve()
+                if path in expected and mtime(target) != expected[path]:
+                    raise Conflict([target.name])
+                if new is not None:
+                    os.replace(new, target)
+                else:  # 本次保存同时清空草稿
+                    target.unlink(missing_ok=True)
+                committed.append((target, backup))
+            for _, _, target, _, key in plan:
+                written[key]["mtime"] = mtime(target)
+            self.data["updated"] = updated
+        except Exception as exc:
+            failures = []
+            for target, backup in reversed(committed):
+                try:
+                    if backup is None:
+                        target.unlink(missing_ok=True)
+                    else:
+                        os.replace(backup, target)
+                except OSError as e:
+                    failures.append(str(e))
+            if failures:
+                retain = True
+                raise SceneError(f"保存回滚未完成，保留了 {tmp} 和 _备份/。{'、'.join(failures)}") from exc
+            for backup in backups:
+                backup.unlink(missing_ok=True)
+            raise
+        finally:
+            if not retain:
+                shutil.rmtree(tmp, ignore_errors=True)
+        # 批量保存全部完成后才轮换备份。严格匹配时间后缀，避免清理掉同前缀的其它数据集。
+        for r, _, target, _, _ in plan:
+            folder = self.path("_备份") / r["id"]
+            try:
+                if folder.is_dir():
+                    pattern = re.compile(re.escape(target.stem) + r"__\d{8}_\d{6}_\d{6}\.csv")
+                    old = sorted(p for p in folder.iterdir() if pattern.fullmatch(p.name))
+                    for path in old[:-KEEP_BACKUPS]:
+                        path.unlink()
+            except OSError as e:
+                print(f"保留了额外备份，轮换失败：{e}", file=sys.stderr)
         return written, entry
 
     def _backup(self, rid, path):
         if not path.exists():
             return None
         d = self.path("_备份") / rid
+        if not inside(d, self.folder):
+            raise SceneError("备份路径不在当前场景内")
         d.mkdir(parents=True, exist_ok=True)
         dst = d / f"{path.stem}__{datetime.datetime.now():%Y%m%d_%H%M%S_%f}.csv"
         shutil.copy2(path, dst)
-        old = sorted(glob.glob(os.path.join(d, glob.escape(path.stem) + "__*.csv")))
-        for p in old[:-KEEP_BACKUPS]:
-            os.remove(p)
         return str(dst.relative_to(self.folder))
 
-    def _append_log(self, entry):
-        jpath = self.path(LOG_JSON)
+    def _append_log(self, entry, folder):
+        jpath = folder / LOG_JSON
         log = []
         if jpath.exists():
             try:
@@ -590,7 +688,7 @@ class Scene:
                 shutil.copy2(jpath, str(jpath) + ".损坏备份")
         log.append(entry)
         write_json(jpath, log)
-        mpath = self.path(LOG_MD)
+        mpath = folder / LOG_MD
         new = not mpath.exists()
         with open(mpath, "a", encoding="utf-8") as f:
             if new:
@@ -601,6 +699,8 @@ class Scene:
                 f.write(f"备注：{entry['note']}\n\n")
             for it in entry.get("items", []):
                 f.write(f"### {it.get('robot')}（{it.get('alias', '')}）· {it.get('dataset')}\n\n")
+                for op in it.get("operations", []):
+                    f.write(f"- {op['label']} · f{op['at']} · 影响 f{op['a']}–{op['b']}（{op['count']} 帧）\n")
                 for k in it.get("keyframes", []):
                     sm = f"平滑 −{k.get('pre', 0)}/+{k.get('post', 0)}" if (k.get("pre") or k.get("post")) else "未平滑"
                     cols = "；".join(f"{c['name']} {c['from']} → {c['to']}" for c in k.get("cols", []))
@@ -634,6 +734,25 @@ class Scene:
         except (ValueError, OSError):
             return None
 
+    def archive_draft(self):
+        """部分恢复或跳过草稿时，为尚未套用的旧内容保留一份可追溯的副本。"""
+        if not self.running:
+            return None
+        src = self.path(DRAFT_FILE)
+        if not src.is_file():
+            return None
+        folder = self.path("_备份") / "草稿"
+        if src.is_symlink() or not inside(folder, self.folder):
+            raise SceneError("草稿备份路径异常")
+        data = src.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()[:16]
+        stamp = datetime.datetime.fromtimestamp(src.stat().st_mtime).strftime("%Y%m%d_%H%M%S")
+        target = folder / f"草稿_{stamp}_{digest}.json"
+        if not target.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            atomic_write(target, data.decode("utf-8"))
+        return str(target.relative_to(self.folder))
+
     def write_draft(self, draft):
         if not self.running:
             return
@@ -652,8 +771,10 @@ class Scene:
     def public(self):
         robots = []
         for r in self.data["robots"]:
-            robots.append(dict(id=r["id"], alias=r["alias"], model=r["model"], active=r["active"],
+            robots.append(dict(id=r["id"], alias=r["alias"], auto_alias=bool(r.get("auto_alias")),
+                               model=r["model"], active=r["active"],
                                datasets=[dict(id=d["id"], name=d["name"], group=d["group"], frames=d["frames"],
+                                              role=d.get("role"), sha=d["sha256"],
                                               source=d["source"], modified=self.is_modified(d)) for d in r["datasets"]]))
         return dict(id=self.data["id"], name=self.data["name"], running=self.running, fps=self.data["fps"],
                     folder=str(self.folder) if self.folder else None, smooth=self.data["smooth"], group=self.data["group"],

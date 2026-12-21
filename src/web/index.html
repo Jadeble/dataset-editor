@@ -90,8 +90,9 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
 #ed-frame{font-size:14px;color:#cfe3ff}
 #ed-status{color:#ffd36a}
 #ed-status.clean{color:#7d8a96}
-.smooth{background:#151d24;border:1px solid #26313b;border-radius:6px;padding:5px 7px}
+.smooth{display:grid;gap:6px;background:#151d24;border:1px solid #26313b;border-radius:6px;padding:5px 7px}
 .smooth input{width:46px}
+#sm-items{margin-left:auto;background:#1d3f5c;border-color:#2f6a9a;color:#d8ecff}
 #note{flex:1;min-width:120px}
 #save-msg{font-size:12px}
 #ed-info{padding:8px 10px;color:#ffd36a;font-size:12px;border-bottom:1px solid #2a333c}
@@ -153,6 +154,13 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
 .modal table{border-collapse:collapse;width:100%}
 .modal td,.modal th{padding:4px 6px;border-bottom:1px solid #222b33;text-align:left;vertical-align:top}
 .modal th{color:#9aa6b2;font-weight:400;font-size:11px}
+.sm-items th{position:sticky;top:-12px;background:#151b21}
+.sm-items td{vertical-align:middle}
+.sm-items .sm-name{max-width:270px;overflow-wrap:anywhere}
+.sm-items input{width:54px;font-variant-numeric:tabular-nums}
+.sm-items input:invalid{border-color:#ff8f8f}
+.sm-items .sm-range{min-width:11ch;white-space:nowrap;font-variant-numeric:tabular-nums}
+.sm-items .sm-actions{white-space:nowrap}
 .modal .rb{border:1px solid #26313b;border-radius:7px;padding:6px 8px;margin-bottom:8px}
 .modal .rb .head{display:flex;align-items:center;gap:8px}
 .modal .rb .ds{display:flex;gap:8px;align-items:baseline;padding:2px 0 2px 18px;border-top:1px dashed #222b33}
@@ -161,8 +169,13 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
 .modal .scn .nm{flex:1}
 .modal .scn.cur{background:#17222c}
 @media (max-width:1400px){#records{width:min(380px,calc(100% - 20px))}.jr{grid-template-columns:84px minmax(30px,1fr) 60px 46px 22px}}
-</style></head><body>
+</style>
+<link rel="stylesheet" href="/static/studio.css">
+<link rel="stylesheet" href="/static/import.css">
+<link rel="stylesheet" href="/static/guide.css">
+</head><body>
 <div id="bar">
+  <span class="brand" title="数据集修改器"><img src="/static/icon.svg" width="26" height="26" alt="">动作编辑</span>
   <div class="menu" id="m-scene"><button>场景 ▾</button><div class="items">
     <button data-cmd="new">新建场景</button>
     <button data-cmd="open">打开场景…</button>
@@ -172,7 +185,8 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
     <hr><button data-cmd="quit">退出程序</button>
   </div></div>
   <div class="menu" id="m-import"><button>导入 ▾</button><div class="items">
-    <button data-cmd="add-robot">导入机器人（URDF + 数据集）…</button>
+    <button data-cmd="batch">批量导入动作…<span>Ctrl+I</span></button>
+    <hr><button data-cmd="add-robot">单独导入机器人（URDF + CSV）…</button>
     <button data-cmd="add-ds">给已有机器人添加数据集…</button>
     <hr><button data-cmd="manage">管理机器人 / 数据集 / 模型…</button>
   </div></div>
@@ -184,6 +198,7 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
   <span class="sep"></span>
   <span id="chips" aria-label="机器人"></span>
   <span class="grow"></span>
+  <button id="help" title="图文教程和快捷键 (F1)" aria-keyshortcuts="F1">帮助</button>
   <span id="dirty" class="clean"></span>
   <button id="btn-save" class="primary" disabled title="保存所有有编辑的数据集（Ctrl+S）">全部保存</button>
   <div id="banner" hidden></div>
@@ -191,25 +206,54 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
 <div id="main">
   <div id="view">
     <div id="markers" aria-hidden="true"></div>
-    <div id="empty" hidden><div>空场景。<br>① 点「导入 ▾ → 导入机器人」，选 URDF 和这个机器人的数据集（CSV）<br>② 需要几个机器人就重复几次（依次命名 A、B、C…）<br>③ 点「▶ 运行」：建立场景文件夹并开始播放、编辑</div></div>
+    <div id="empty" hidden><div class="welcome">
+      <div class="logo"><img src="/static/icon.svg" width="68" height="68" alt=""></div>
+      <h1>数据集修改器</h1><p id="welcome-text">打开已有场景，或批量导入动作数据</p>
+      <div class="launch"><button id="start-open">打开场景</button><button class="primary" id="start-import" title="批量导入动作  Ctrl+I">批量导入动作</button></div>
+      <div id="recent"></div>
+    </div></div>
     <div id="hud" class="panel">
-      <div id="legend" aria-label="机器人及图层颜色"></div>
-      <div class="r">
-        <label><input id="show-orig" type="checkbox" checked> 原始层 (1)</label>
-        <label><input id="show-mod" type="checkbox" checked> 修改层 (2)</label>
-        <label><input id="show-caps" type="checkbox"> 碰撞胶囊</label>
-        <label title="换帧时镜头跟着机器人整体平移；拖滑块编辑不会移动镜头"><input id="follow" type="checkbox"> 镜头跟随</label>
+      <div class="r layers">
+        <label><input id="show-orig" type="checkbox" checked> 原始层</label>
+        <label><input id="show-mod" type="checkbox" checked> 修改层</label>
+        <label><input id="show-caps" type="checkbox"> 胶囊</label>
+        <label id="idle-control" title="显示没有参加当前动作组的机器人" hidden><input id="show-idle" type="checkbox" checked> 空闲</label>
+        <label><input id="follow" type="checkbox"> 跟随</label>
+        <button id="legend-toggle" title="数据集和图层颜色">图例</button>
       </div>
-      <div class="help">拖动旋转 / 滚轮缩放 / 右键平移 · 单击机器人 → 打开它的编辑页 · 空格播放 · ←→ 单帧（Shift ×10）· X / Shift+X 交叉帧 · M 修改帧 · Ctrl+Z / Ctrl+Y 撤销/重做 · Ctrl+S 保存 · [ ] 切换动作组 · 滑块上滚轮 0.1°（Shift 1°）</div>
+      <div id="legend" aria-label="机器人及图层颜色" hidden></div>
       <div id="warns"></div>
     </div>
+    <div id="camera-bar" class="panel">
+      <button data-view="all" title="让所有机器人回到画面内">全景</button>
+      <button data-view="front" title="从世界 X 正方向看">正</button>
+      <button data-view="side" title="从世界 Y 负方向看">侧</button>
+      <button data-view="top" title="俯视地面">顶</button>
+      <button data-view="focus" title="靠近当前编辑部位，按 F 也可聚焦">聚焦 F</button>
+    </div>
+    <div id="view-hint" hidden></div>
+    <div id="overlay" aria-hidden="true"><svg id="handles" xmlns="http://www.w3.org/2000/svg"></svg></div>
+    <div id="preview-hud" hidden><b id="preview-label">预览中</b><button id="compare">按住看修改前</button><button id="preview-loop">循环回看</button><button id="preview-go"></button><button id="preview-check" title="比较改动前后的穿地、滑步、突变和限位">对比检查</button></div>
     <div id="cross" class="panel">
-      <h3>本帧交叉（只检修改层）<span id="cross-count"></span></h3>
+      <button id="cross-toggle">本帧交叉<span id="cross-count"></span> <span id="cross-arrow">▴</span></button>
+      <div id="cross-body" hidden>
       <div id="cross-list"><span class="none">—</span></div>
       <div class="small" style="margin-top:5px">穿入深度阈值 <input id="thr" type="number" value="1" min="0" step="0.5"> cm · 全片 <b id="cross-total">0</b> 帧有交叉</div>
+      <div id="jumps"></div>
+      </div>
     </div>
-    <div id="records" class="panel">
-      <div class="tabs"><button data-t="mod" class="on">修改帧</button><button data-t="pend">未保存编辑</button><button data-t="hist">保存记录</button></div>
+    <div id="channel" class="panel" hidden>
+      <div class="r"><strong id="curve-name"></strong><span id="curve-value"></span><span class="grow"></span>
+        <label><input id="curve-diff" type="checkbox" checked> 看改变量</label><button id="curve-close">×</button></div>
+      <canvas id="curve" title="单击定位，拖动曲线调值。拖动时锁定所选帧，Shift 精调。"></canvas>
+      <div class="r"><span class="small" id="curve-help">选中曲线可上下拖动</span><span class="grow"></span>
+        <label>前 <input id="curve-pre" type="number" min="0" max="500" step="1"></label>
+        <label>后 <input id="curve-post" type="number" min="0" max="500" step="1"></label>
+        <button id="curve-drop">删除此点</button>
+      </div>
+    </div>
+    <div id="records" class="panel folded">
+      <div class="tabs"><button data-t="mod" class="on">修改帧</button><button data-t="pend">未保存编辑</button><button data-t="hist">保存记录</button><button id="records-fold" title="展开或收起记录">▴</button></div>
       <div class="body" id="rec-mod"></div>
       <div class="body" id="rec-pend" hidden></div>
       <div class="body" id="rec-hist" hidden></div>
@@ -217,35 +261,64 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
   </div>
   <div id="editor" aria-label="机器人编辑页">
     <div id="ed-head">
-      <div class="r"><i id="ed-sw" class="sw"></i><b id="ed-title"></b><span id="ed-alias" class="link" title="点击修改别名"></span><span id="ed-model" class="small"></span><span class="grow"></span><button id="ed-close" title="关闭编辑页。关闭后才能点选别的机器人">×</button></div>
-      <div class="r">数据集 <select id="ed-ds" title="✎ = 已保存过修改；● = 有未保存的编辑"></select><button id="ed-ds-add" title="给这个机器人导入更多数据集">＋ 导入</button><button id="ed-ds-del" class="danger" title="从场景中删除当前数据集（移到回收站）">删除</button></div>
-      <div class="r"><b id="ed-frame">第 0 帧</b><span id="ed-status" class="clean"></span></div>
-      <div class="r"><button id="btn-undo" title="Ctrl+Z">↶ 撤销</button><button id="btn-redo" title="Ctrl+Y">↷ 重做</button><button id="btn-discard" title="丢弃当前数据集所有未保存的编辑（可撤销）">放弃本数据集未保存</button></div>
-      <div class="r smooth" title="编辑默认只改当前帧；需要过渡时在这里设置窗口再点平滑">
-        平滑窗口 前 <input id="sm-pre" type="number" min="0" max="500" step="1" value="10"> 帧 · 后 <input id="sm-post" type="number" min="0" max="500" step="1" value="10"> 帧
-        <button id="sm-frame" title="用上面的窗口平滑当前帧的所有编辑">平滑本帧</button>
-        <button id="sm-unframe" title="当前帧的编辑恢复为只改本帧">取消本帧平滑</button>
-        <button id="sm-all" title="给当前数据集所有还没平滑的编辑套用上面的窗口">平滑全部未平滑</button>
+      <div class="r"><i id="ed-sw" class="sw"></i><b id="ed-title"></b><span id="ed-alias" class="link" title="点击修改别名"></span><span id="ed-model" class="small"></span><span class="grow"></span><div class="r" id="undo-tools"><button id="btn-undo" title="Ctrl+Z">↶ 撤销</button><button id="btn-redo" title="Ctrl+Y">↷ 重做</button></div><button id="ed-close" title="关闭编辑页">×</button></div>
+      <div class="r" id="dataset-tools"><select id="ed-ds" title="✎ = 已保存过修改；● = 有未保存的编辑"></select><button id="ed-ds-add" title="给这个机器人导入更多数据集">＋ 导入</button><button id="ed-ds-del" class="danger" title="从场景中删除当前数据集（移到回收站）">删除</button></div>
+      <div class="r"><b id="ed-frame">第 0 帧</b><span id="ed-status" class="clean"></span><button id="btn-discard" title="丢弃当前数据集的全部未保存编辑，可撤销">放弃本条</button></div>
+      <div id="ed-tabs" class="r">
+        <button data-page="motion" class="on">动作工具</button><button data-page="joint">关节精调</button><button data-page="check">动作检查</button>
       </div>
+    </div>
+    <div id="ed-info"></div>
+    <div id="studio" class="editor-page">
+      <div id="tool-tabs"></div>
+      <div id="tool-body" class="stretch-scroll"></div>
+      <div id="tool-report" class="stretch-scroll" hidden></div>
+    </div>
+    <div id="manual" class="editor-page" hidden>
+      <div class="smooth">
+        <div class="r">
+          <label>前 <input id="sm-pre" type="number" min="0" max="500" step="1" value="10"> 帧</label>
+          <label>后 <input id="sm-post" type="number" min="0" max="500" step="1" value="10"> 帧</label>
+          <label title="新改动直接使用这里的窗口，已有关键帧保持原窗口"><input type="checkbox" id="auto-smooth">自动套用</label>
+          <button id="sm-items" title="分别设置本帧各关节、根位置和根旋转的平滑窗口">逐项平滑…</button>
+        </div>
+        <div class="r">
+          <button id="sm-frame" title="统一设置当前帧的所有编辑，会覆盖逐项设置的窗口">统一平滑本帧</button>
+          <button id="sm-unframe" title="清零当前帧所有编辑的平滑窗口">取消本帧平滑</button>
+          <button id="sm-all" title="给当前数据集所有还没平滑的编辑套用上面的窗口">平滑全部未平滑</button>
+        </div>
+        <div class="r"><input id="joint-search" type="text" placeholder="搜部位或关节名" aria-label="搜索关节"><button id="curve-toggle" title="打开当前关节或根位置的轨迹，单独编辑平滑窗口">曲线</button><label><input id="joint-changed" type="checkbox">只看本帧改动</label></div>
+      </div>
+      <div id="rows"></div>
+    </div>
+    <div id="inspection" class="editor-page stretch-scroll" hidden></div>
+    <div id="tool-footer">
+      <div id="tool-message"></div>
+      <div id="tool-actions" class="r"><button id="tool-reset">重置参数</button><button id="tool-preview" class="primary">预览效果</button><button id="tool-revise" hidden>返回调参</button><button id="tool-cancel" hidden>取消</button><button id="tool-apply" class="primary" hidden>应用修改</button></div>
+    </div>
+    <div id="ed-bottom">
       <div class="r"><input id="note" type="text" placeholder="备注（可选，写进修改记录）"><button id="btn-save2" class="primary" disabled>全部保存（Ctrl+S）</button></div>
       <div id="save-msg" role="status"></div>
     </div>
-    <div id="ed-info"></div>
-    <div id="rows"></div>
   </div>
 </div>
 <div id="tl">
-  <canvas id="ticks" title="上：黄色=与原始不同的帧；中：橙色=未保存（竖线=关键帧）；下：红色=修改层交叉帧。点击跳转"></canvas>
-  <div class="r">
+  <div class="r" id="transport">
     <button id="btn-play">▶ 播放</button>
-    <button id="btn-prev10">⏮ -10</button><button id="btn-prev">◀ -1</button>
-    <button id="btn-next">+1 ▶</button><button id="btn-next10">+10 ⏭</button>
-    <input id="slider" type="range" min="0" max="1" step="1" value="0">
-    <span id="time">未运行</span>
+    <div class="button-set"><button id="btn-prev10" title="后退 10 帧">−10</button><button id="btn-prev" title="上一帧">◀</button>
+    <button id="btn-next" title="下一帧">▶</button><button id="btn-next10" title="前进 10 帧">+10</button></div>
+    <input id="goto-frame" type="number" min="0" step="1" title="跳到指定帧 (G)" aria-label="当前帧"><span id="time">未运行</span>
+    <input id="slider" type="range" min="0" max="1" step="1" value="0" title="全片进度">
     <label><input id="loop" type="checkbox" checked> 循环</label>
-    <select id="speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+    <select id="speed" title="播放速度"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select>
+    <div class="r" id="range-controls">
+      <button id="range-in" title="选段起点设为当前帧 (I)">入</button><input id="range-a" aria-label="选段起点" type="number" min="0" placeholder="起帧">
+      <span>–</span><input id="range-b" aria-label="选段终点" type="number" min="0" placeholder="止帧"><button id="range-out" title="选段终点设为当前帧 (O)">出</button>
+      <label><input id="range-loop" type="checkbox" title="在选段内播放 (L)"> 只播选段</label>
+      <button id="range-zoom">放大选段</button><button id="zoom-out">全片</button><button id="range-clear" title="取消选段">×</button>
+    </div>
   </div>
-  <div id="jumps"></div>
+  <canvas id="ticks" title="拖动定位，Shift 拖选，滚轮缩放，Shift 滚轮平移。脚底轨道为当前角色，绿色支撑、橙色疑似滑步、红色穿地。"></canvas>
 </div>
 <div id="loading">加载中…</div>
 <div id="toast" role="status"></div>
@@ -253,7 +326,26 @@ button.danger{background:#3d1a1a;border-color:#7a3030;color:#ffd0d0}
 <script src="/vendor/OrbitControls.js"></script>
 <script src="/vendor/STLLoader.js"></script>
 <script src="/static/core.js"></script>
+<script src="/static/edit_stack.js"></script>
+<script src="/static/rig.js"></script>
+<script src="/static/motion.js"></script>
+<script src="/static/ground.js"></script>
+<script src="/static/support.js"></script>
+<script src="/static/trajectory.js"></script>
+<script src="/static/avoid.js"></script>
+<script src="/static/contact.js"></script>
+<script src="/static/quality.js"></script>
+<script src="/static/timeline.js"></script>
+<script src="/static/handles.js"></script>
+<script src="/static/toolbox.js"></script>
+<script src="/static/studio.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/curve.js"></script>
 <script src="/static/panel.js"></script>
+<script src="/static/import_plan.js"></script>
+<script src="/static/guide_data.js"></script>
+<script src="/static/guide.js"></script>
+<script src="/static/hints.js"></script>
+<script src="/static/batch_import.js"></script>
 <script src="/static/scene_ui.js"></script>
 </body></html>
